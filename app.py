@@ -41,6 +41,11 @@ from colten_ui import (
     render_parlay_card,
     open_game_center_dialog,
 )
+from colten_guide import (
+    render_welcome_home,
+    render_field_guide,
+    render_view_tip,
+)
 
 # =========================================================
 # 1. PAGE CONFIG & SPORTSBOOK THEME
@@ -66,6 +71,8 @@ for k, default_val in [
     ("bankroll", 250.0),
     ("custom_lines", {}),
     ("line_reset_ver", 0),
+    ("show_welcome", True),
+    ("tour_step", 0),
 ]:
     if k not in st.session_state:
         st.session_state[k] = default_val
@@ -132,6 +139,18 @@ def load_parlay_to_slip(legs: list[dict]):
     st.session_state.active_nav = "🎫 Bet Slip"
 
 def shift_week(new_week: int):
+    
+def enter_main_app():
+    st.session_state.show_welcome = False
+    st.session_state.active_nav = "🏈 Games"
+
+def open_guide_page():
+    st.session_state.show_welcome = False
+    st.session_state.active_nav = "📖 Guide"
+
+def open_welcome_tour():
+    st.session_state.show_welcome = True
+    st.session_state.tour_step = 0
     st.session_state.selected_week = new_week
 
 def on_line_slider_change(ckey: str, wkey: str):
@@ -199,6 +218,9 @@ w_tuple = weights_to_tuple(active_weights)
 is_custom_w = weights_are_custom(active_weights)
 
 with st.spinner("Running The Colten Model (SOS EPA + Weather + NGS + Rosters)..."):
+    if st.session_state.show_welcome:
+        render_welcome_home(enter_main_app, open_guide_page)
+        st.stop()
     all_weeks, default_week = get_season_weeks(SEASON)
     if "selected_week" not in st.session_state or st.session_state.selected_week not in all_weeks:
         st.session_state.selected_week = default_week
@@ -257,6 +279,18 @@ def force_refresh_weather():
     st.cache_data.clear()
     st.cache_resource.clear()
 
+tb1, tb2 = st.columns(2)
+with tb1:
+    st.button("🏠 Interactive Walkthrough", key="top_tour_btn", use_container_width=True, on_click=open_welcome_tour)
+with tb2:
+    is_guide = (st.session_state.active_nav == "📖 Guide")
+    st.button(
+        "◀ Back to Games" if is_guide else "📖 Dictionary & Guide",
+        key="top_guide_btn",
+        type="primary" if is_guide else "secondary",
+        use_container_width=True,
+        on_click=enter_main_app if is_guide else open_guide_page,
+    )
 # Week Selector + Live Weather Refresh
 wk_idx = all_weeks.index(st.session_state.selected_week)
 wc1, wc2, wc3, wc4 = st.columns([1.0, 1.8, 1.0, 0.7])
@@ -320,7 +354,11 @@ if slip_count > 0 and active_view != "🎫 Bet Slip":
 # =========================================================
 # VIEW 1: GAMES (COLTEN MODEL + WEATHER + GAME CENTER POPUP)
 # =========================================================
-if active_view == "🏈 Games":
+if active_view == "📖 Guide":
+    render_field_guide(enter_main_app, open_welcome_tour)
+
+elif active_view == "🏈 Games":
+    render_view_tip("🏈 Games")
     with st.expander("🧠 Inside The Colten Model (Plain English)", expanded=False):
         st.markdown(
             """
@@ -375,6 +413,8 @@ if active_view == "🏈 Games":
 # VIEW 2: PROPS (14 MARKETS + LAST-5 BARS + PHOTOS/JERSEYS)
 # =========================================================
 elif active_view == "🎯 Props":
+    render_view_tip("🎯 Props")
+
     if not games_list:
         st.info("No games available for this week.")
     else:
@@ -616,10 +656,10 @@ elif active_view == "🎯 Props":
                                     <div style="flex:1; min-width:0;">
                                         <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
                                             <div style="font-weight:800; color:#F8FAFC; font-size:0.96rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">{html.escape(pr['player'])}</div>
-                                            <span style="color:{adj_c}; font-weight:700; font-size:0.75rem; white-space:nowrap;">Colten {pr['mult_pct']:+.1f}%</span>
+                                            <span style="color:{adj_c}; font-weight:700; font-size:0.75rem; white-space:nowrap;">Matchup {pr['mult_pct']:+.1f}%</span>
                                         </div>
                                         <div style="font-size:0.78rem; color:#94A3B8; margin-top:1px;">{tlogo} {pr['team']} {pr['role_tag']} vs {pr['opp']}</div>
-                                        <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">Colten Proj: <b style="color:#00E676;">{pr['proj']:.1f}</b> • L4 Avg: <b>{pr['last4_avg']:.1f}</b> • Line: {line_tag}</div>
+                                        <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">Projected: <b style="color:#00E676;">{pr['proj']:.1f}</b> • Last 4 Avg: <b>{pr['last4_avg']:.1f}</b> • Line: {line_tag}</div>
                                     </div>
                                 </div>
                                 {sig_html}
@@ -709,6 +749,8 @@ elif active_view == "🎯 Props":
 # VIEW 3: PARLAY STUDIO (WEEK / SINGLE GAME / SINGLE TEAM)
 # =========================================================
 elif active_view == "⚡ Parlays":
+    render_view_tip("⚡ Parlays")
+
     st.markdown("### ⚡ Colten Model Parlay Studio")
     render_hidden_players_bar(st.session_state.hidden_players, "parlays", unhide_player, unhide_all_players)
     render_custom_lines_bar("parlays")
@@ -801,6 +843,8 @@ elif active_view == "⚡ Parlays":
 # VIEW 4: SMART BET SLIP (CORRELATIONS + FD/DK + KELLY SIZER)
 # =========================================================
 elif active_view == "🎫 Bet Slip":
+    render_view_tip("🎫 Bet Slip")
+
     st.markdown("### 🎫 Smart Parlay Bet Slip")
     slip_legs = list(st.session_state.slip.values())
 
@@ -959,6 +1003,8 @@ elif active_view == "🎫 Bet Slip":
 # VIEW 5: THE COLTEN LAB (2026 BACKTEST + WEIGHT TUNER)
 # =========================================================
 elif active_view == "🧪 Lab":
+    render_view_tip("🧪 Lab")
+
     st.markdown("### 🧪 The Colten Lab")
     st.caption("Grade The Colten Model against real 2026 closing Vegas lines (zero lookahead bias) and test custom model weights safely.")
 
