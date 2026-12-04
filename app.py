@@ -139,6 +139,7 @@ def load_parlay_to_slip(legs: list[dict]):
     st.session_state.active_nav = "🎫 Bet Slip"
 
 def shift_week(new_week: int):
+    st.session_state.selected_week = new_week
     
 def enter_main_app():
     st.session_state.show_welcome = False
@@ -151,7 +152,6 @@ def open_guide_page():
 def open_welcome_tour():
     st.session_state.show_welcome = True
     st.session_state.tour_step = 0
-    st.session_state.selected_week = new_week
 
 def on_line_slider_change(ckey: str, wkey: str):
     new_val = float(st.session_state[wkey])
