@@ -120,6 +120,159 @@ def poisson_ge_2(lam: float) -> float:
     lam = max(lam, 0.0)
     return 1.0 - (1.0 + lam) * math.exp(-lam)
 
+def poisson_ge_k(lam: float, k: int) -> float:
+    if k <= 0:
+        return 1.0
+    lam = max(float(lam), 0.0)
+    cdf = sum((math.exp(-lam) * (lam ** i)) / math.factorial(i) for i in range(k))
+    return float(np.clip(1.0 - cdf, 0.02, 0.96))
+
+def prop_slider_bounds(meta: dict, cur_line: float) -> tuple[float, float, float]:
+    dist = meta.get("dist_type", "norm")
+    base = float(meta.get("est_line", cur_line))
+    plabel = meta.get("prop_label", "")
+    if dist == "poisson_05":
+        lo, hi = 0.5, 3.5
+    elif dist == "poisson_15":
+        lo, hi = 0.5, 4.5
+    elif plabel == "Receptions":
+        lo, hi = 0.5, max(12.5, math.ceil(base * 2.0) + 0.5)
+    elif plabel in ("Carries", "Completions", "Pass Att"):
+        span = max(8.0, round(base * 0.50))
+        lo = max(0.5, math.floor(base - span) + 0.5)
+        hi = math.ceil(base + span) + 0.5
+    else:
+        span = max(25.0, round(base * 0.55))
+        lo = max(0.5, math.floor(base - span) + 0.5)
+        hi = math.ceil(base + span) + 0.5
+    lo = min(lo, float(cur_line))
+    hi = max(hi, float(cur_line))
+    if hi <= lo:
+        hi = lo + 5.0
+    return float(lo), float(hi), 0.5
+
+def reprice_prop_pair(meta: dict, line: float) -> tuple[float, float, int, int]:
+    """Recalculates (p_over, p_under, over_odds, under_odds) for any DK/FD line."""
+    line = float(line)
+    proj = float(meta["proj"])
+    season_avg = float(meta["season_avg"])
+    std_val = max(float(meta["std"]), 0.75)
+    dist = meta.get("dist_type", "norm")
+    est_line = float(meta.get("est_line", line))
+
+    if dist in ("poisson_15", "poisson_05"):
+        k = int(math.floor(line)) + 1
+        p_over = float(np.clip(poisson_ge_k(proj, k), 0.04, 0.95))
+        p_under = 1.0 - p_over
+        mkt_over = float(np.clip(poisson_ge_k(season_avg, k), 0.05, 0.94))
+        over_odds = vigged_odds_from_prob(mkt_over, vig=0.06)
+        under_odds = vigged_odds_from_prob(1.0 - mkt_over, vig=0.06)
+    else:
+        p_over = float(np.clip(norm_cdf((proj - line) / std_val), 0.05, 0.95))
+        p_under = 1.0 - p_over
+        # Treat lines near the player's normal range as standard -115 main lines; price far alt lines dynamically
+        if abs(line - est_line) <= max(std_val * 0.45, 2.0):
+            over_odds, under_odds = -115, -115
+        else:
+            mkt_over = float(np.clip(norm_cdf((season_avg - line) / std_val), 0.07, 0.93))
+            over_odds = vigged_odds_from_prob(mkt_over, vig=0.06)
+            under_odds = vigged_odds_from_prob(1.0 - mkt_over, vig=0.06)
+    return p_over, p_under, int(over_odds), int(under_odds)
+
+def reprice_prop_leg(leg: dict, new_line: float) -> dict:
+    """Returns an updated copy of a prop leg repriced to an exact DK/FD line."""
+    meta = leg.get("prop_meta")
+    if not meta:
+        return leg
+    line = float(new_line)
+    p_over, p_under, over_odds, under_odds = reprice_prop_pair(meta, line)
+    is_over = (leg.get("side", "over") == "over")
+    prob = p_over if is_over else p_under
+    odds = over_odds if is_over else under_odds
+    side_word = "Over" if is_over else "Under"
+    prefix = "1st Drive " if meta.get("is_1st_drive") else ""
+    plabel = meta["prop_label"]
+
+    out = dict(leg)
+    out["line"] = line
+    out["model_prob"] = prob
+    out["book_odds"] = odds
+    out["ev"] = prob * american_to_decimal(odds) - 1.0
+    out["label"] = f"{meta['player']} {prefix}{side_word} {line} {plabel}"
+    out["detail"] = f"Colten proj {meta['proj']:.1f} ({prob*100:.0f}% {side_word})"
+    return out
+
+_ESPN_ODDS_CACHE: dict[int, tuple[float, dict]] = {}
+_ESPN_TO_NFL = {"LAR": "LA", "WSH": "WAS", "JAC": "JAX"}
+
+def fetch_espn_live_game_odds(week: int) -> dict:
+    """Free live DraftKings/ESPN spread, total & moneyline overlay from ESPN public scoreboard JSON."""
+    now_ts = time.time()
+    cached = _ESPN_ODDS_CACHE.get(int(week))
+    if cached and (now_ts - cached[0]) < 900 and cached[1]:
+        return cached[1]
+
+    url = f"https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week={int(week)}"
+    data, _ = _http_get_json(url, timeout=6.5)
+    if not isinstance(data, dict):
+        return {}
+
+    out: dict[str, dict] = {}
+    for ev in data.get("events", []):
+        comps = ev.get("competitions") or []
+        if not comps:
+            continue
+        comp = comps[0]
+        home = away = ""
+        for c in comp.get("competitors", []):
+            ab = str((c.get("team") or {}).get("abbreviation", "")).upper()
+            ab = _ESPN_TO_NFL.get(ab, ab)
+            if c.get("homeAway") == "home":
+                home = ab
+            elif c.get("homeAway") == "away":
+                away = ab
+        if not (home and away):
+            continue
+
+        odds_list = comp.get("odds") or []
+        if not odds_list:
+            continue
+        o = odds_list[0]
+        rec: dict = {"provider": str((o.get("provider") or {}).get("name", "Sportsbook"))}
+        if o.get("overUnder") is not None:
+            try:
+                rec["total_line"] = float(o["overUnder"])
+            except Exception:
+                pass
+        if o.get("spread") is not None:
+            try:
+                sp_mag = abs(float(o["spread"]))
+                h_fav = (o.get("homeTeamOdds") or {}).get("favorite")
+                a_fav = (o.get("awayTeamOdds") or {}).get("favorite")
+                if h_fav is True:
+                    rec["spread_line"] = sp_mag
+                elif a_fav is True:
+                    rec["spread_line"] = -sp_mag
+                else:
+                    # ESPN default: negative spread means home favored -> flip sign to nflreadpy convention
+                    rec["spread_line"] = -float(o["spread"])
+            except Exception:
+                pass
+        h_ml = (o.get("homeTeamOdds") or {}).get("moneyLine")
+        a_ml = (o.get("awayTeamOdds") or {}).get("moneyLine")
+        if h_ml is not None and a_ml is not None:
+            try:
+                rec["home_moneyline"] = int(h_ml)
+                rec["away_moneyline"] = int(a_ml)
+            except Exception:
+                pass
+        if len(rec) > 1:
+            out[f"{away} @ {home}"] = rec
+
+    if out:
+        _ESPN_ODDS_CACHE[int(week)] = (now_ts, out)
+    return out
+
 def prob_to_american(p: float) -> int:
     p = min(max(p, 0.002), 0.995)
     if p >= 0.5:
@@ -960,7 +1113,8 @@ def build_colten_team_metrics(pbp: pd.DataFrame, pfr_pass: pd.DataFrame, pfr_def
 
     return stats, lg_epa, lg_pass, lg_rush, lg_rz, lg_plays
 
-_REF_TTL_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+_REF_TTL_CACHE: dict[tuple[int, int], tuple[float, tuple[dict, dict, str]]] = {}
+_LAST_REF_NOTE: str = ""
 
 _KNOWN_2026_REFS = [
     "Carl Cheffers", "Bill Vinovich", "Alex Kemp", "Alex Moore",
@@ -989,6 +1143,24 @@ _TEAM_ALIASES = {
 }
 
 
+def lookup_ref_stats(ref_name: str, ref_stats: dict) -> dict | None:
+    """Matches referee stats by exact name, case-insensitive name, or unique last name."""
+    if not ref_name or not ref_stats:
+        return None
+    if ref_name in ref_stats:
+        return ref_stats[ref_name]
+    low = ref_name.strip().lower()
+    for k, v in ref_stats.items():
+        if k.strip().lower() == low:
+            return v
+    last = low.split()[-1] if low else ""
+    if last:
+        matches = [v for k, v in ref_stats.items() if k.strip().lower().split()[-1] == last]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
 def build_referee_tendencies(
     officials: pd.DataFrame,
     pbp: pd.DataFrame,
@@ -1001,7 +1173,6 @@ def build_referee_tendencies(
     game_to_ref: dict[str, str] = {}
     old_to_new: dict[str, str] = {}
 
-    # 1. Pull completed-game referees directly from schedules (exact game_id match)
     if sched is not None and not sched.empty:
         if "game_id" in sched.columns and "old_game_id" in sched.columns:
             for gid, ogid in zip(sched["game_id"], sched["old_game_id"]):
@@ -1014,7 +1185,6 @@ def build_referee_tendencies(
                     if rn and rn.lower() != "nan":
                         game_to_ref[str(gid)] = rn
 
-    # 2. Supplement from load_officials (supporting both game_id and old_game_id)
     if officials is not None and not officials.empty:
         pos_c = pick_col(officials, ["off_pos", "position"])
         name_c = pick_col(officials, ["official_name", "name"])
@@ -1069,27 +1239,28 @@ def build_referee_tendencies(
     return game_to_ref, ref_stats
 
 
-def _http_get_text(url: str, timeout: float = 8.0) -> str:
+def _http_get_text(url: str, timeout: float = 8.0) -> tuple[str, str]:
     hdrs = {
         "User-Agent": (
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
             "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
         ),
         "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
     }
     try:
         import requests
         r = requests.get(url, headers=hdrs, timeout=timeout)
         if r.status_code == 200 and r.text:
-            return r.text
-    except Exception:
-        pass
-    try:
-        req = urllib.request.Request(url, headers=hdrs)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read().decode("utf-8", errors="ignore")
-    except Exception:
-        return ""
+            return r.text, ""
+        return "", f"HTTP {r.status_code}"
+    except Exception as e1:
+        try:
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read().decode("utf-8", errors="ignore"), ""
+        except Exception as e2:
+            return "", (str(e2)[:45] or str(e1)[:45])
 
 
 def fetch_pregame_refs(
@@ -1099,30 +1270,41 @@ def fetch_pregame_refs(
     team_meta: dict,
     ref_stats: dict,
     existing_map: dict,
-) -> dict:
-    """Fills missing upcoming game_id -> referee assignments (NFL Observatory + Football Zebras)."""
+) -> tuple[dict, dict]:
+    """
+    Returns (game_id -> ref_name, extra_ref_stats) using NFL Observatory (+ live 2026 flags/g),
+    Football Zebras, Hizzle, and Sharp Football Analysis.
+    """
+    global _LAST_REF_NOTE
     import html as _html
 
     if week_games.empty:
-        return {}
+        _LAST_REF_NOTE = "No games in week"
+        return {}, {}
 
     missing_rows = [
         g for _, g in week_games.iterrows()
         if str(g.get("game_id", "")) not in existing_map
     ]
     if not missing_rows:
-        return {}
+        _LAST_REF_NOTE = f"All {len(week_games)} games assigned via nflverse"
+        return {}, {}
 
     cache_key = (int(season), int(week))
     now_ts = time.time()
     cached = _REF_TTL_CACHE.get(cache_key)
-    if cached and (now_ts - cached[0]) < 3600 and cached[1]:
-        return cached[1]
+    if cached and (now_ts - cached[0]) < 3600 and cached[1][0]:
+        _LAST_REF_NOTE = cached[1][2]
+        return cached[1][0], cached[1][1]
 
     known_refs = sorted(set(list(ref_stats.keys()) + _KNOWN_2026_REFS), key=len, reverse=True)
     ref_canon = {r.lower(): r for r in known_refs}
+    extra_stats: dict[str, dict] = {}
+    obs_rates: dict[str, float] = {}
+    errs: list[str] = []
+    sources_used: list[str] = []
 
-    def match_from_text(plain: str, mode: str) -> dict[str, str]:
+    def match_from_text(plain: str, mode: str, grab_rate: bool = False) -> dict[str, str]:
         hits: dict[str, str] = {}
         for g in missing_rows:
             gid = str(g.get("game_id", ""))
@@ -1135,25 +1317,55 @@ def fetch_pregame_refs(
                 a_nick = team_meta.get(away, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(away, away)
                 h_nick = team_meta.get(home, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(home, home)
                 pat = rf"{re.escape(a_nick)}\s+(?:at|@|vs\.?)\s+{re.escape(h_nick)}"
-            m = re.search(pat, plain, flags=re.IGNORECASE)
-            if not m:
-                continue
-            window = plain[m.end() : m.end() + 180].lower()
-            for r_low, r_proper in ref_canon.items():
-                if r_low in window:
-                    hits[gid] = r_proper
+
+            # Scan all occurrences (prefer table row with flag rate over TL;DR)
+            best_ref = ""
+            best_rate = None
+            for m in re.finditer(pat, plain, flags=re.IGNORECASE):
+                window = plain[m.end() : m.end() + 200]
+                w_low = window.lower()
+                for r_low, r_proper in ref_canon.items():
+                    idx = w_low.find(r_low)
+                    if idx != -1:
+                        if not best_ref:
+                            best_ref = r_proper
+                        if grab_rate:
+                            after = window[idx + len(r_low) : idx + len(r_low) + 28]
+                            m_num = re.search(r"(\d{1,2}\.\d)", after)
+                            if m_num:
+                                val = float(m_num.group(1))
+                                if 8.0 <= val <= 23.0:
+                                    best_ref = r_proper
+                                    best_rate = val
+                                    break
+                if best_rate is not None:
                     break
+
+            if best_ref:
+                hits[gid] = best_ref
+                if best_rate is not None:
+                    obs_rates[best_ref] = best_rate
         return hits
 
     found: dict[str, str] = {}
 
-    # 1. Primary: NFL Observatory (clean AWAY @ HOME table)
-    obs_html = _http_get_text("https://nflobservatory.com/assignments/", timeout=7.5)
-    if obs_html and f"week {week}" in obs_html.lower():
+    # 1. Primary: NFL Observatory (clean HTML table with live 2026 flags/game)
+    obs_html, e1 = _http_get_text("https://nflobservatory.com/assignments/", timeout=7.5)
+    if obs_html:
         plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(obs_html)))
-        found.update(match_from_text(plain, "abbr"))
+        if f"week {week}" in plain.lower():
+            h1 = match_from_text(plain, "abbr", grab_rate=True)
+            if h1:
+                found.update(h1)
+                sources_used.append("NFL Observatory")
+            else:
+                errs.append("Obs:0-match")
+        else:
+            errs.append(f"Obs:not-W{week}")
+    elif e1:
+        errs.append(f"Obs:{e1}")
 
-    # 2. Backup: Direct Football Zebras Week URL (checks kickoff month & prior month)
+    # 2. Backup 1: Football Zebras direct URL + RSS feed
     if len(found) < len(missing_rows):
         months = set()
         for g in missing_rows:
@@ -1164,28 +1376,69 @@ def fetch_pregame_refs(
                 months.add((yr, mo - 1) if mo > 1 else (yr - 1, 12))
         for yr, mo in sorted(months, reverse=True):
             fz_url = f"https://www.footballzebras.com/{yr}/{mo:02d}/week-{week}-referee-assignments-{season}/"
-            fz_html = _http_get_text(fz_url, timeout=7.5)
+            fz_html, e2 = _http_get_text(fz_url, timeout=7.5)
             if fz_html:
                 plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(fz_html)))
-                for k, v in match_from_text(plain, "nick").items():
-                    found.setdefault(k, v)
-                if len(found) >= len(missing_rows):
-                    break
+                h2 = match_from_text(plain, "nick", grab_rate=False)
+                if h2:
+                    for k, v in h2.items():
+                        found.setdefault(k, v)
+                    if "Football Zebras" not in sources_used:
+                        sources_used.append("Football Zebras")
+                    if len(found) >= len(missing_rows):
+                        break
+            elif e2:
+                errs.append(f"FZ:{e2}")
 
-    # 3. Backup 2: Sharp Football Analysis weekly assignments table
+    # 3. Backup 2: Hizzle Referee Assignments table
     if len(found) < len(missing_rows):
-        sfa_html = _http_get_text(
+        hz_html, e3 = _http_get_text("https://hizzle.com/football/referees", timeout=7.5)
+        if hz_html:
+            plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(hz_html)))
+            if f"week {week}" in plain.lower():
+                h3 = match_from_text(plain, "nick", grab_rate=True)
+                if h3:
+                    for k, v in h3.items():
+                        found.setdefault(k, v)
+                    sources_used.append("Hizzle")
+        elif e3:
+            errs.append(f"Hizzle:{e3}")
+
+    # 4. Backup 3: Sharp Football Analysis
+    if len(found) < len(missing_rows):
+        sfa_html, e4 = _http_get_text(
             "https://www.sharpfootballanalysis.com/betting/nfl-referee-assignments-penalty-trends-betting-impact/",
             timeout=7.5,
         )
-        if sfa_html and f"week {week}" in sfa_html.lower():
+        if sfa_html:
             plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(sfa_html)))
-            for k, v in match_from_text(plain, "nick").items():
-                found.setdefault(k, v)
+            if f"week {week}" in plain.lower():
+                h4 = match_from_text(plain, "nick", grab_rate=False)
+                if h4:
+                    for k, v in h4.items():
+                        found.setdefault(k, v)
+                    sources_used.append("SharpFootball")
+        elif e4:
+            errs.append(f"SFA:{e4}")
+
+    # Convert live 2026 flags/game from Observatory/Hizzle into ref_stats for any crew missing from PBP
+    if obs_rates:
+        lg_obs = float(np.mean(list(obs_rates.values()))) if len(obs_rates) >= 5 else 14.1
+        for rname, rate in obs_rates.items():
+            tot_adj = float(np.clip((rate - lg_obs) * 0.28, -1.3, 1.3))
+            pass_mult = float(np.clip(1.0 + (rate - lg_obs) * 0.008, 0.97, 1.04))
+            extra_stats[rname] = {
+                "pen_pg": rate, "dpi_pg": 1.1, "total_adj": tot_adj, "pass_mult": pass_mult,
+            }
 
     if found:
-        _REF_TTL_CACHE[cache_key] = (now_ts, found)
-    return found
+        note = f"{len(found)}/{len(missing_rows)} pre-game refs via {', '.join(sources_used)}"
+        _LAST_REF_NOTE = note
+        _REF_TTL_CACHE[cache_key] = (now_ts, (found, extra_stats, note))
+    else:
+        _LAST_REF_NOTE = f"0/{len(missing_rows)} matched ({'; '.join(errs[:3]) or 'no matches'})"
+
+    return found, extra_stats
 
 def build_first_drive_metrics(pbp: pd.DataFrame):
     if pbp.empty or "fixed_drive" not in pbp.columns or "fixed_drive_result" not in pbp.columns:
@@ -1572,9 +1825,13 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
     )
     snap_signals, ngs_signals, opp_signals, adv_tags = build_player_advanced_signals(raw)
 
-    week_games = reg_sched[reg_sched["week"] == selected_week].copy()
-    pregame_refs = fetch_pregame_refs(season, selected_week, week_games, team_meta, ref_stats, game_to_ref)
+        week_games = reg_sched[reg_sched["week"] == selected_week].copy()
+    pregame_refs, extra_ref_stats = fetch_pregame_refs(season, selected_week, week_games, team_meta, ref_stats, game_to_ref)
     game_to_ref.update(pregame_refs)
+    for rk, rv in extra_ref_stats.items():
+        if not lookup_ref_stats(rk, ref_stats):
+            ref_stats[rk] = rv
+    espn_odds_map = fetch_espn_live_game_odds(selected_week)
     
     # Batched live weather fetch for outdoor games
     today_dt = datetime.now().date()
@@ -1630,8 +1887,8 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                 False, g.get("temp", np.nan), g.get("wind", np.nan), 0, 0, 0, 0, "Schedule/Fallback", weights["weather_scale"]
             )
 
-        ref_name = game_to_ref.get(gid, "")
-        ref_info = ref_stats.get(ref_name) if ref_name else None
+                ref_name = game_to_ref.get(gid, "")
+        ref_info = lookup_ref_stats(ref_name, ref_stats) if ref_name else None
 
         sc = score_single_game(g, team_epa, lg_epa, lg_rz, lg_ppg, lg_plays, wx, ref_info, weights)
         home_pts, away_pts, proj_margin, proj_total = sc["home_pts"], sc["away_pts"], sc["proj_margin"], sc["proj_total"]
@@ -1664,10 +1921,11 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
         if not factors:
             factors.append("📊 SOS-Adj EPA + Success Rate")
 
-        vegas_spread = g.get("spread_line", np.nan)
-        vegas_total = g.get("total_line", np.nan)
-        home_ml_raw = g.get("home_moneyline", np.nan)
-        away_ml_raw = g.get("away_moneyline", np.nan)
+        live_o = espn_odds_map.get(m_key, {}) if pd.isna(g.get("home_score")) else {}
+        vegas_spread = live_o.get("spread_line", g.get("spread_line", np.nan))
+        vegas_total = live_o.get("total_line", g.get("total_line", np.nan))
+        home_ml_raw = live_o.get("home_moneyline", g.get("home_moneyline", np.nan))
+        away_ml_raw = live_o.get("away_moneyline", g.get("away_moneyline", np.nan))
 
         model_home_win_p = norm_cdf(proj_margin / SPREAD_SD)
         model_away_win_p = 1.0 - model_home_win_p
@@ -2082,17 +2340,24 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                     else [f"W{int(w)}" for w in tail5["week"].tolist()]
                 )
 
-                conflict_key = f"prop_{pinfo['pid']}_{plabel}"
+                                conflict_key = f"prop_{pinfo['pid']}_{plabel}"
+                prop_meta = {
+                    "player": pinfo["player"], "prop_label": plabel, "proj": proj,
+                    "season_avg": season_avg, "std": std_val, "est_line": est_line,
+                    "dist_type": dist_type, "is_1st_drive": False,
+                }
                 over_leg = {
                     "id": f"prop_{pinfo['pid']}_{plabel}_Over", "conflict_key": conflict_key, "game": m_key,
                     "team": pinfo["team"], "player_ids": [pinfo["pid"]], "type_group": "prop", "market": plabel,
-                    "side": "over", "label": f"{pinfo['player']} Over {est_line} {plabel}",
+                    "side": "over", "line": est_line, "prop_meta": prop_meta,
+                    "label": f"{pinfo['player']} Over {est_line} {plabel}",
                     "model_prob": p_over, "book_odds": over_odds, "detail": f"Colten proj {proj:.1f} ({p_over*100:.0f}% Over)",
                 }
                 under_leg = {
                     "id": f"prop_{pinfo['pid']}_{plabel}_Under", "conflict_key": conflict_key, "game": m_key,
                     "team": pinfo["team"], "player_ids": [pinfo["pid"]], "type_group": "prop", "market": plabel,
-                    "side": "under", "label": f"{pinfo['player']} Under {est_line} {plabel}",
+                    "side": "under", "line": est_line, "prop_meta": prop_meta,
+                    "label": f"{pinfo['player']} Under {est_line} {plabel}",
                     "model_prob": p_under, "book_odds": under_odds, "detail": f"Colten proj {proj:.1f} ({p_under*100:.0f}% Under)",
                 }
 
@@ -2292,16 +2557,23 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                     line_fd_y = max(math.floor(avg_fd_y) + 0.5, 14.5)
                     p_ov = float(np.clip(norm_cdf((proj_fd_y - line_fd_y) / std_fd_y), 0.20, 0.80))
                     p_un = 1.0 - p_ov
-                    ckey = f"fd_qbyds_{pinfo['pid']}"
+                                        ckey = f"fd_qbyds_{pinfo['pid']}"
+                    qb_fd_meta = {
+                        "player": pinfo["player"], "prop_label": "Pass Yds", "proj": proj_fd_y,
+                        "season_avg": avg_fd_y, "std": std_fd_y, "est_line": line_fd_y,
+                        "dist_type": "norm", "is_1st_drive": True,
+                    }
                     ov_leg = {
                         "id": f"fd_qbyds_{pinfo['pid']}_ov", "conflict_key": ckey, "game": m_key, "team": pinfo["team"],
-                        "player_ids": [pinfo["pid"]], "type_group": "first_drive", "market": "1st Drive Pass Yds", "side": "over",
+                        "player_ids": [pinfo["pid"]], "type_group": "first_drive", "market": "1st Drive Pass Yds",
+                        "side": "over", "line": line_fd_y, "prop_meta": qb_fd_meta,
                         "label": f"{pinfo['player']} 1st Drive Over {line_fd_y} Pass Yds", "model_prob": p_ov,
                         "book_odds": -115, "detail": f"Avg {avg_fd_y:.1f} yds on 1st drive • Proj {proj_fd_y:.1f}",
                     }
                     un_leg = {
                         "id": f"fd_qbyds_{pinfo['pid']}_un", "conflict_key": ckey, "game": m_key, "team": pinfo["team"],
-                        "player_ids": [pinfo["pid"]], "type_group": "first_drive", "market": "1st Drive Pass Yds", "side": "under",
+                        "player_ids": [pinfo["pid"]], "type_group": "first_drive", "market": "1st Drive Pass Yds",
+                        "side": "under", "line": line_fd_y, "prop_meta": qb_fd_meta,
                         "label": f"{pinfo['player']} 1st Drive Under {line_fd_y} Pass Yds", "model_prob": p_un,
                         "book_odds": -115, "detail": f"Avg {avg_fd_y:.1f} yds on 1st drive • Proj {proj_fd_y:.1f}",
                     }
@@ -2364,6 +2636,20 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
         "Status": "✅ LIVE" if live_wx_raw else ("ℹ️ DOME/PAST" if not outdoor_queries else "⚠️ FALLBACK"),
         "Rows": len(live_wx_raw),
         "Info": f"{len(live_wx_raw)}/{len(outdoor_queries)} outdoor games matched",
+    })
+
+    feed_health.append({
+        "Feed": "Pre-Game Referee Assignments",
+        "Status": "✅ LIVE" if pregame_refs or any(g["deep_dive"]["ref_name"] != "TBD" for g in games_list) else "⚠️ PENDING",
+        "Rows": sum(1 for g in games_list if g["deep_dive"]["ref_name"] != "TBD"),
+        "Info": _LAST_REF_NOTE or f"{len(ref_stats)} crews rated",
+    })
+    
+    feed_health.append({
+        "Feed": "Live Game Lines (ESPN / DraftKings)",
+        "Status": "✅ LIVE" if espn_odds_map else "ℹ️ SCHEDULE LINES",
+        "Rows": len(espn_odds_map),
+        "Info": f"{len(espn_odds_map)}/{len(games_list)} upcoming games synced" if espn_odds_map else "Using nflverse lines",
     })
 
     n_gm = len(games_list)
