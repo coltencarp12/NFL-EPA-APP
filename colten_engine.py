@@ -215,7 +215,26 @@ def load_pbp_low_ram(season: int, keep_cols: list[str]) -> pd.DataFrame:
             except Exception:
                 pass
         gc.collect()
-
+        
+_FEED_ERRORS: dict[str, str] = {}
+_FN_TO_FEED_KEY = {
+    ("load_pbp", ""): "pbp",
+    ("load_schedules", ""): "sched",
+    ("load_player_stats", ""): "players",
+    ("load_teams", ""): "teams",
+    ("load_rosters_weekly", ""): "rosters",
+    ("load_rosters", ""): "rosters",
+    ("load_depth_charts", ""): "depth",
+    ("load_injuries", ""): "injuries",
+    ("load_snap_counts", ""): "snaps",
+    ("load_nextgen_stats", "passing"): "ngs_pass",
+    ("load_nextgen_stats", "receiving"): "ngs_rec",
+    ("load_nextgen_stats", "rushing"): "ngs_rush",
+    ("load_pfr_advstats", "pass"): "pfr_pass",
+    ("load_pfr_advstats", "def"): "pfr_def",
+    ("load_officials", ""): "officials",
+    ("load_ff_opportunity", ""): "ff_opp",
+}
 def safe_load_df(
     fn,
     *args,
@@ -267,7 +286,10 @@ def safe_load_df(
             pass
         gc.collect()
         return df
-    except Exception:
+    except Exception as e:
+        fk = _FN_TO_FEED_KEY.get((getattr(fn, "__name__", ""), str(kwargs.get("stat_type", ""))))
+        if fk:
+            _FEED_ERRORS[fk] = str(e)[:90]
         try:
             nfl.clear_cache()
         except Exception:
@@ -2124,6 +2146,74 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                 c["ev"] = ev
                 candidate_legs.append(c)
 
+
+
+        feed_labels = {
+        "pbp": "Play-by-Play (EPA / Success / ST / 1st Drive)",
+        "sched": "Schedules & Vegas Lines",
+        "players": "Weekly Player Stats",
+        "teams": "Team Logos & Colors",
+        "rosters": "Active Rosters & Jerseys",
+        "depth": "Depth Charts (QB1 / Skill)",
+        "injuries": "Injury Report (Out / Doubtful)",
+        "snaps": "Snap Count Trends",
+        "ngs_pass": "Next Gen Stats (Passing CPOE)",
+        "ngs_rec": "Next Gen Stats (WR Separation)",
+        "ngs_rush": "Next Gen Stats (RB RYOE)",
+        "pfr_pass": "PFR Trenches (OL Pressure)",
+        "pfr_def": "PFR Trenches (DL Pressure)",
+        "officials": "Referee Crew Assignments",
+        "ff_opp": "Expected Yards/TDs (ff_opp)",
+    }
+
+    feed_health = []
+    for fkey, flabel in feed_labels.items():
+        fdf = raw.get(fkey, pd.DataFrame())
+        n_rows = len(fdf) if isinstance(fdf, pd.DataFrame) else 0
+        if n_rows > 0:
+            wk_info = ""
+            if "week" in fdf.columns and fdf["week"].notna().any():
+                wk_info = f"Latest Wk {int(pd.to_numeric(fdf['week'], errors='coerce').max())}"
+            feed_health.append({"Feed": flabel, "Status": "✅ LIVE", "Rows": n_rows, "Info": wk_info or "Loaded"})
+        elif fkey in _FEED_ERRORS:
+            feed_health.append({"Feed": flabel, "Status": "❌ ERROR", "Rows": 0, "Info": _FEED_ERRORS[fkey]})
+        else:
+            feed_health.append({"Feed": flabel, "Status": "⚠️ EMPTY", "Rows": 0, "Info": "0 rows returned (upstream lag)"})
+
+    feed_health.append({
+        "Feed": "Live Stadium Weather (Open-Meteo / NWS)",
+        "Status": "✅ LIVE" if live_wx_raw else ("ℹ️ DOME/PAST" if not outdoor_queries else "⚠️ FALLBACK"),
+        "Rows": len(live_wx_raw),
+        "Info": f"{len(live_wx_raw)}/{len(outdoor_queries)} outdoor games matched",
+    })
+
+    n_gm = len(games_list)
+    def _audit_row(name: str, vals: list[float], unit: str = "pts", extra: str = "") -> dict:
+        moved = [v for v in vals if v >= 0.05]
+        return {
+            "Parameter": name,
+            "Status": "✅ ACTIVE" if moved else "⚪ NEUTRAL",
+            "Impacted": f"{len(moved)}/{n_gm} games",
+            "Max Shift": f"{max(moved):.1f} {unit}" if moved else (extra or "0.0"),
+        }
+
+    param_audit = [
+        {"Parameter": "SOS-Adj EPA + Success Rate (Garbage Filtered)", "Status": "✅ ACTIVE" if not team_epa.empty else "❌ OFF", "Impacted": f"{len(team_epa)} teams", "Max Shift": f"{n_gm} matchups"},
+        _audit_row("Outdoor Weather (Rain/Snow/Wind/Cold)", [abs(g["wx"]["total_adj"]) for g in games_list], "pts tot"),
+        _audit_row("Dome-to-Cold Grass Split", [abs(g["deep_dive"]["breakdown"]["dome_split_pts"]) for g in games_list], "pts"),
+        _audit_row("Trench Matchups (OL vs DL Pressure)", [abs(g["deep_dive"]["breakdown"]["trench_diff"]) for g in games_list], "pts"),
+        _audit_row("Turnover Luck Regression", [abs(g["deep_dive"]["breakdown"]["to_diff"]) for g in games_list], "pts"),
+        _audit_row("Rest & Short-Week Fatigue", [abs(g["deep_dive"]["breakdown"]["rest_diff"]) for g in games_list], "pts"),
+        _audit_row("Special Teams & Field Position EPA", [abs(g["deep_dive"]["breakdown"]["st_diff"]) for g in games_list], "pts"),
+        _audit_row("Neutral Pace Adjustment", [abs(g["deep_dive"]["breakdown"]["pace_pts"]) for g in games_list], "pts tot"),
+        _audit_row("Referee Crew Tendencies", [abs(g["deep_dive"]["breakdown"]["ref_tot_adj"]) for g in games_list], "pts tot", extra="Refs TBD"),
+        {"Parameter": "Divisional Spread Tightener", "Status": "✅ ACTIVE" if any(g["deep_dive"]["breakdown"]["is_div"] for g in games_list) else "⚪ NONE", "Impacted": f"{sum(1 for g in games_list if g['deep_dive']['breakdown']['is_div'])}/{n_gm} games", "Max Shift": "-10% margin"},
+        {"Parameter": "Active Roster / Injury / QB1 Lock", "Status": "✅ ACTIVE" if active_team_map else "⚠️ FALLBACK", "Impacted": f"{len(qb1_by_team)} QB1s locked", "Max Shift": f"{len(ruled_out_ids)} excluded"},
+        {"Parameter": "Snap Count Trends", "Status": "✅ ACTIVE" if snap_signals else "⚠️ EMPTY", "Impacted": f"{len(snap_signals)} players", "Max Shift": "±12% cap"},
+        {"Parameter": "Next Gen Stats (CPOE / Sep / RYOE)", "Status": "✅ ACTIVE" if ngs_signals else "⚠️ EMPTY", "Impacted": f"{len(ngs_signals)} players", "Max Shift": "±8% cap"},
+        {"Parameter": "Expected Yds/TDs Buy-Low (ff_opp)", "Status": "✅ ACTIVE" if opp_signals else "⚠️ EMPTY", "Impacted": f"{len(opp_signals)} players", "Max Shift": "±14% cap"},
+    ]
+
     wx_tag = f"Live Weather ({len(live_wx_raw)} outdoor)" if live_wx_raw else "Roof & Weather"
     return {
         "team_meta": team_meta,
@@ -2135,5 +2225,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
         "candidate_legs": candidate_legs,
         "legs_by_game": legs_by_game,
         "player_legs_by_team": player_legs_by_team,
+        "feed_health": feed_health,
+        "param_audit": param_audit,
         "filter_note": " + ".join(filter_status + adv_tags + [wx_tag]),
     }
