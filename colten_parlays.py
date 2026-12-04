@@ -10,6 +10,7 @@ from colten_engine import (
     american_to_decimal,
     decimal_to_american,
     prob_to_american,
+    reprice_prop_leg,
     load_raw_nfl_data,
     build_colten_team_metrics,
     build_referee_tendencies,
@@ -125,6 +126,30 @@ def build_parlay_variant(
 
     return selected
 
+def apply_custom_lines_to_pool(pool: list[dict], custom_lines: dict) -> list[dict]:
+    """Reprices every prop leg in a parlay pool to match the user's DK/FD slider lines."""
+    if not custom_lines:
+        return pool
+    updated = []
+    for leg in pool:
+        ckey = leg.get("conflict_key", "")
+        if ckey in custom_lines and leg.get("prop_meta"):
+            new_line = float(custom_lines[ckey])
+            ov = dict(leg)
+            ov["side"] = "over"
+            ov["id"] = leg["id"].replace("_Under", "_Over").replace("_un", "_ov")
+            ov = reprice_prop_leg(ov, new_line)
+
+            un = dict(leg)
+            un["side"] = "under"
+            un["id"] = leg["id"].replace("_Over", "_Under").replace("_ov", "_un")
+            un = reprice_prop_leg(un, new_line)
+
+            best = ov if (ov["ev"], ov["model_prob"]) >= (un["ev"], un["model_prob"]) else un
+            updated.append(best)
+        else:
+            updated.append(leg)
+    return updated
 
 def generate_studio_parlays(
     pool: list[dict],
