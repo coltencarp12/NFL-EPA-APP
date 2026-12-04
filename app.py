@@ -198,7 +198,10 @@ def force_refresh_weather():
     import colten_engine
     if hasattr(colten_engine, "_WX_TTL_CACHE"):
         colten_engine._WX_TTL_CACHE.clear()
+    if hasattr(colten_engine, "_REF_TTL_CACHE"):
+        colten_engine._REF_TTL_CACHE.clear()
     st.cache_data.clear()
+    st.cache_resource.clear()
 
 # Week Selector + Live Weather Refresh
 wk_idx = all_weeks.index(st.session_state.selected_week)
