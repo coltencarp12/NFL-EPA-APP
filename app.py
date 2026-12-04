@@ -64,10 +64,8 @@ for k, default_val in [
     ("parlay_mix", "All Markets"),
     ("avatar_style", "📸 Photos"),
     ("bankroll", 250.0),
-    ("custom_lines": {}),
-    ("line_reset_ver": 0),
-
-    
+    ("custom_lines", {}),
+    ("line_reset_ver", 0),
 ]:
     if k not in st.session_state:
         st.session_state[k] = default_val
