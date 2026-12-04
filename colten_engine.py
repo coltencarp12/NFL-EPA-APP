@@ -167,6 +167,55 @@ def clean_jersey(val) -> str:
 def norm_name(s: str) -> str:
     return "".join(ch for ch in str(s).lower() if ch.isalnum())
 
+def _disable_nflreadpy_mem_cache():
+    try:
+        from nflreadpy.config import update_config
+        update_config(cache_mode="off", verbose=False)
+    except Exception:
+        pass
+    try:
+        nfl.clear_cache()
+    except Exception:
+        pass
+
+def load_pbp_low_ram(season: int, keep_cols: list[str]) -> pd.DataFrame:
+    """Downloads PBP parquet to disk and reads ONLY the needed columns via PyArrow."""
+    import gc
+    import os
+    import pyarrow.parquet as pq
+
+    _disable_nflreadpy_mem_cache()
+    tmp_path = f"/tmp/pbp_{season}.parquet"
+    url = f"https://github.com/nflverse/nflverse-data/releases/download/pbp/play_by_play_{season}.parquet"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "ColtenNFLModel/2.0"})
+        with urllib.request.urlopen(req, timeout=25) as resp, open(tmp_path, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+        schema_cols = set(pq.read_schema(tmp_path).names)
+        valid_cols = [c for c in keep_cols if c in schema_cols]
+        table = pq.read_table(tmp_path, columns=valid_cols)
+        df = table.to_pandas()
+        del table
+        if "season_type" in df.columns:
+            df = df[df["season_type"] == "REG"].copy()
+        f64 = df.select_dtypes(include=["float64"]).columns
+        if len(f64) > 0:
+            df[f64] = df[f64].astype("float32")
+        return df
+    except Exception:
+        return safe_load_df(nfl.load_pbp, season, keep_cols=keep_cols, reg_only=True)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+        gc.collect()
+
 def safe_load_df(
     fn,
     *args,
@@ -177,6 +226,7 @@ def safe_load_df(
     **kwargs,
 ) -> pd.DataFrame:
     import gc
+    _disable_nflreadpy_mem_cache()
     try:
         res = fn(*args, **kwargs)
         is_polars = hasattr(res, "select") and hasattr(res, "to_pandas")
@@ -211,9 +261,17 @@ def safe_load_df(
         f64_cols = df.select_dtypes(include=["float64"]).columns
         if len(f64_cols) > 0:
             df[f64_cols] = df[f64_cols].astype("float32")
+        try:
+            nfl.clear_cache()
+        except Exception:
+            pass
         gc.collect()
         return df
     except Exception:
+        try:
+            nfl.clear_cache()
+        except Exception:
+            pass
         gc.collect()
         return pd.DataFrame()
 
@@ -377,8 +435,8 @@ def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
 # =========================================================
 @st.cache_resource(ttl=3600, show_spinner=False)
 def load_raw_nfl_data(season: int) -> dict:
-    pbp = safe_load_df(
-        nfl.load_pbp,
+    _disable_nflreadpy_mem_cache()
+    pbp = load_pbp_low_ram(
         season,
         keep_cols=[
             "season_type", "week", "game_id", "posteam", "defteam", "play_type",
@@ -388,7 +446,6 @@ def load_raw_nfl_data(season: int) -> dict:
             "penalty", "penalty_type", "complete_pass", "receiver_player_id",
             "passer_player_id", "passing_yards",
         ],
-        reg_only=True,
     )
     sched = safe_load_df(
         nfl.load_schedules,
