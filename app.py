@@ -1,3 +1,4 @@
+import html
 import math
 import streamlit as st
 import nflreadpy as nfl
@@ -5,7 +6,7 @@ import pandas as pd
 import numpy as np
 
 # ---------------------------------------------------------
-# 1. PAGE CONFIG & FULL-BLEED SPORTSBOOK STYLING
+# 1. PAGE CONFIG & SPORTSBOOK STYLING + ANIMATED JERSEYS
 # ---------------------------------------------------------
 st.set_page_config(
     page_title="Gridiron Edge • NFL Model",
@@ -30,10 +31,10 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     visibility: hidden !important;
 }
 .block-container {
-    padding-top: 0.75rem !important;
+    padding-top: 0.70rem !important;
     padding-bottom: 3.5rem !important;
-    padding-left: 0.85rem !important;
-    padding-right: 0.85rem !important;
+    padding-left: 0.80rem !important;
+    padding-right: 0.80rem !important;
     max-width: 900px !important;
     margin: 0 auto !important;
 }
@@ -42,19 +43,19 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     border: 1px solid #1E3A2F;
     border-top: 3px solid #00E676;
     border-radius: 16px;
-    padding: 14px 16px;
-    margin-bottom: 12px;
+    padding: 13px 16px;
+    margin-bottom: 10px;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
 }
 .hero-title {
-    font-size: 1.35rem;
+    font-size: 1.32rem;
     font-weight: 800;
     letter-spacing: 0.4px;
     color: #FFFFFF;
     margin: 0;
 }
 .hero-sub {
-    font-size: 0.80rem;
+    font-size: 0.79rem;
     color: #94A3B8;
     margin: 3px 0 0 0;
 }
@@ -65,15 +66,38 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     padding: 12px 14px;
     margin-bottom: 8px;
 }
-.sb-matchup {
+.sb-matchup-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.sb-teams-inline {
+    display: flex;
+    align-items: center;
+    gap: 7px;
     font-size: 1.05rem;
     font-weight: 800;
     color: #F8FAFC;
 }
+.team-logo-md {
+    width: 28px;
+    height: 28px;
+    object-fit: contain;
+    vertical-align: middle;
+    filter: drop-shadow(0 1px 3px rgba(0,0,0,0.5));
+}
+.team-logo-sm {
+    width: 20px;
+    height: 20px;
+    object-fit: contain;
+    vertical-align: middle;
+}
 .sb-score {
-    font-size: 0.85rem;
+    font-size: 0.84rem;
     color: #94A3B8;
-    margin-top: 2px;
+    margin-top: 4px;
 }
 .edge-badge-strong {
     display: inline-block;
@@ -82,7 +106,7 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     border: 1px solid #00E676;
     border-radius: 999px;
     padding: 2px 10px;
-    font-size: 0.72rem;
+    font-size: 0.71rem;
     font-weight: 800;
 }
 .edge-badge-mild {
@@ -92,7 +116,7 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     border: 1px solid #38BDF8;
     border-radius: 999px;
     padding: 2px 10px;
-    font-size: 0.72rem;
+    font-size: 0.71rem;
     font-weight: 800;
 }
 .edge-badge-even {
@@ -102,16 +126,61 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     border: 1px solid #475569;
     border-radius: 999px;
     padding: 2px 10px;
-    font-size: 0.72rem;
+    font-size: 0.71rem;
     font-weight: 700;
 }
-.prob-wrap { margin: 8px 0 6px 0; }
+
+/* Player Avatar (Official NFL Headshot + Jersey Number Pill) */
+.player-avatar-wrap {
+    position: relative;
+    width: 50px;
+    height: 50px;
+    flex-shrink: 0;
+}
+.player-headshot {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    object-fit: cover;
+    object-position: top center;
+    background: #0F172A;
+}
+.jersey-num-pill {
+    position: absolute;
+    bottom: -3px;
+    right: -4px;
+    font-size: 0.64rem;
+    font-weight: 900;
+    padding: 1px 5px;
+    border-radius: 999px;
+    border: 1.5px solid #0B1117;
+    line-height: 1.2;
+}
+
+/* Animated SVG Jersey Graphic */
+@keyframes jerseyFloat {
+    0%, 100% { transform: translateY(0px) scale(1); }
+    50% { transform: translateY(-2px) scale(1.03); }
+}
+.jersey-svg-wrap {
+    width: 50px;
+    height: 50px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    animation: jerseyFloat 3.2s ease-in-out infinite;
+    filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
+}
+
+/* Model vs Vegas Bars */
+.prob-wrap { margin: 8px 0 5px 0; }
 .prob-labels {
     display: flex;
     justify-content: space-between;
-    font-size: 0.78rem;
+    font-size: 0.77rem;
     color: #CBD5E1;
-    margin-bottom: 4px;
+    margin-bottom: 3px;
 }
 .prob-track {
     width: 100%;
@@ -130,11 +199,13 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     background: linear-gradient(90deg, #0284C7, #38BDF8);
     border-radius: 999px;
 }
+
+/* Sportsbook Light-Up Buttons */
 div.stButton > button {
     border-radius: 11px !important;
     font-weight: 700 !important;
-    font-size: 0.86rem !important;
-    padding: 0.55rem 0.65rem !important;
+    font-size: 0.84rem !important;
+    padding: 0.50rem 0.55rem !important;
     transition: transform 0.06s ease, box-shadow 0.12s ease, border-color 0.12s ease !important;
     line-height: 1.25 !important;
 }
@@ -158,11 +229,8 @@ div.stButton > button[kind="primary"] {
     background: linear-gradient(90deg, #0E2F1E 0%, #12263A 100%);
     border: 1px solid #00E676;
     border-radius: 12px;
-    padding: 10px 14px;
+    padding: 9px 13px;
     margin-bottom: 10px;
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
     box-shadow: 0 0 14px rgba(0, 230, 118, 0.2);
 }
 .verdict-good {
@@ -195,13 +263,20 @@ div.stButton > button[kind="primary"] {
 )
 
 # ---------------------------------------------------------
-# 2. MATH & ODDS HELPERS
+# 2. MATH, ODDS & GRAPHICS HELPERS
 # ---------------------------------------------------------
 def norm_cdf(x: float) -> float:
     return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
 
+def poisson_ge_1(lam: float) -> float:
+    return 1.0 - math.exp(-max(lam, 0.0))
+
+def poisson_ge_2(lam: float) -> float:
+    lam = max(lam, 0.0)
+    return 1.0 - (1.0 + lam) * math.exp(-lam)
+
 def prob_to_american(p: float) -> int:
-    p = min(max(p, 0.001), 0.995)
+    p = min(max(p, 0.002), 0.995)
     if p >= 0.5:
         return -int(round((p / (1.0 - p)) * 100))
     return int(round(((1.0 - p) / p) * 100))
@@ -226,23 +301,99 @@ def american_to_implied_prob(odds: int) -> float:
         return 100.0 / (odds + 100.0)
     return abs(odds) / (abs(odds) + 100.0)
 
-def vigged_ml_from_prob(p: float, vig: float = 0.045) -> int:
-    adj_p = min(max(p + (vig / 2.0), 0.03), 0.96)
+def vigged_odds_from_prob(p: float, vig: float = 0.05) -> int:
+    adj_p = min(max(p + (vig / 2.0), 0.025), 0.96)
     return prob_to_american(adj_p)
 
 def pick_col(df: pd.DataFrame, candidates: list[str]):
     return next((c for c in candidates if c in df.columns), None)
 
-PROP_SPECS = {
-    "Pass Yds": ("QB", "passing_yards", "pass", 110.0),
-    "Pass TDs": ("QB", "passing_tds", "pass", 0.5),
-    "Rush Yds": ("RB", "rushing_yards", "rush", 30.0),
-    "Rec Yds": ("WR/TE", "receiving_yards", "pass", 28.0),
-    "Receptions": ("WR/TE", "receptions", "pass", 2.4),
+def clean_jersey(val) -> str:
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return ""
+    s = str(val).strip()
+    if not s or s.lower() == "nan":
+        return ""
+    try:
+        return str(int(float(s)))
+    except Exception:
+        return s[:2]
+
+def team_logo_html(team: str, team_meta: dict, cls: str = "team-logo-md") -> str:
+    info = team_meta.get(team, {})
+    url = info.get("logo", "")
+    if url:
+        return f'<img src="{html.escape(url)}" class="{cls}" alt="{html.escape(team)}" />'
+    return ""
+
+def jersey_svg_html(jersey_num: str, primary: str, secondary: str) -> str:
+    num_txt = html.escape(jersey_num or "?")
+    p_col = html.escape(primary or "#1E293B")
+    s_col = html.escape(secondary or "#00E676")
+    return (
+        f'<div class="jersey-svg-wrap">'
+        f'<svg viewBox="0 0 64 64" width="48" height="48" xmlns="http://www.w3.org/2000/svg">'
+        f'<path d="M18 8 L25 8 C26 13 38 13 39 8 L46 8 L58 18 L52 29 L46 25 L46 57 L18 57 L18 25 L12 29 L6 18 Z" '
+        f'fill="{p_col}" stroke="{s_col}" stroke-width="2.6" stroke-linejoin="round"/>'
+        f'<path d="M24 8 C26 14 38 14 40 8" fill="none" stroke="{s_col}" stroke-width="2.6"/>'
+        f'<text x="32" y="42" text-anchor="middle" fill="#FFFFFF" font-family="Arial,sans-serif" '
+        f'font-size="20" font-weight="900" stroke="#0B1117" stroke-width="0.9">{num_txt}</text>'
+        f'</svg></div>'
+    )
+
+def player_visual_html(headshot_url: str, jersey_num: str, team: str, team_meta: dict, style: str = "📸 Photos") -> str:
+    info = team_meta.get(team, {})
+    primary = info.get("color", "#1E293B")
+    secondary = info.get("color2", "#00E676")
+    if style == "👕 Jerseys" or not headshot_url:
+        return jersey_svg_html(jersey_num, primary, secondary)
+    badge = (
+        f'<span class="jersey-num-pill" style="background:{html.escape(primary)}; color:#FFFFFF;">#{html.escape(jersey_num)}</span>'
+        if jersey_num
+        else ""
+    )
+    return (
+        f'<div class="player-avatar-wrap">'
+        f'<img src="{html.escape(headshot_url)}" class="player-headshot" '
+        f'style="border:2px solid {html.escape(primary)};" alt="" />'
+        f'{badge}</div>'
+    )
+
+# All Standard Over/Under Prop Specs
+# label -> (pos_group, stat_col, play_kind, min_avg, dist_type)
+STANDARD_PROP_SPECS = {
+    "Pass Yds": ("QB", "passing_yards", "pass", 110.0, "norm"),
+    "Pass TDs": ("QB", "passing_tds", "pass", 0.5, "poisson_15"),
+    "Pass + Rush": ("QB", "pass_rush_yards", "pass", 125.0, "norm"),
+    "Completions": ("QB", "completions", "pass", 11.0, "norm"),
+    "Pass Att": ("QB", "attempts", "pass", 17.0, "norm"),
+    "INTs": ("QB", "passing_interceptions", "pass", 0.25, "poisson_05"),
+    "Rush Yds": ("RB/QB", "rushing_yards", "rush", 24.0, "norm"),
+    "Carries": ("RB", "carries", "rush", 6.5, "norm"),
+    "Rec Yds": ("WR/TE/RB", "receiving_yards", "pass", 24.0, "norm"),
+    "Receptions": ("WR/TE/RB", "receptions", "pass", 2.2, "norm"),
+    "Rush + Rec": ("RB/WR/TE", "rush_rec_yards", "all", 38.0, "norm"),
 }
 
+ALL_PROP_CATEGORIES = [
+    "🔥 Anytime TD",
+    "🤝 TD Combos",
+    "⚡ 1st Drive",
+    "Pass Yds",
+    "Pass TDs",
+    "Pass + Rush",
+    "Completions",
+    "Pass Att",
+    "INTs",
+    "Rush Yds",
+    "Carries",
+    "Rec Yds",
+    "Receptions",
+    "Rush + Rec",
+]
+
 # ---------------------------------------------------------
-# 3. CACHED DATA LOADERS (RAW + PRECOMPUTED PER-WEEK BUNDLE)
+# 3. CACHED DATA LOADERS & WEEKLY ENGINE
 # ---------------------------------------------------------
 @st.cache_data(ttl=3600, show_spinner=False)
 def load_raw_nfl_data(season: int):
@@ -250,7 +401,11 @@ def load_raw_nfl_data(season: int):
     sched = nfl.load_schedules(season).to_pandas()
     players = nfl.load_player_stats(season).to_pandas()
 
-    # Optional active-roster, depth-chart & injury feeds (fail-safe)
+    try:
+        teams = nfl.load_teams().to_pandas()
+    except Exception:
+        teams = pd.DataFrame()
+
     try:
         rosters = nfl.load_rosters_weekly(season).to_pandas()
     except Exception:
@@ -269,11 +424,11 @@ def load_raw_nfl_data(season: int):
     except Exception:
         injuries = pd.DataFrame()
 
-    return pbp, sched, players, rosters, depth, injuries
+    return pbp, sched, players, teams, rosters, depth, injuries
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def get_season_weeks(season: int):
-    _, sched, _, _, _, _ = load_raw_nfl_data(season)
+    _, sched, _, _, _, _, _ = load_raw_nfl_data(season)
     if "season" in sched.columns:
         sched = sched[sched["season"] == season]
     reg = sched[sched["game_type"] == "REG"]
@@ -282,32 +437,71 @@ def get_season_weeks(season: int):
     default_week = int(upcoming["week"].min()) if not upcoming.empty else int(reg["week"].max())
     return all_weeks, default_week
 
+def build_team_meta(teams: pd.DataFrame) -> dict:
+    meta = {}
+    if teams.empty:
+        return meta
+    abbr_c = pick_col(teams, ["team_abbr"])
+    logo_c = pick_col(teams, ["team_logo_espn", "team_logo_wikipedia"])
+    c1_c = pick_col(teams, ["team_color"])
+    c2_c = pick_col(teams, ["team_color2"])
+    name_c = pick_col(teams, ["team_nick", "team_name"])
+    if not abbr_c:
+        return meta
+
+    for _, row in teams.iterrows():
+        ab = str(row[abbr_c]).strip()
+        if not ab or ab == "nan":
+            continue
+        entry = {
+            "logo": str(row[logo_c]) if logo_c and pd.notna(row[logo_c]) else "",
+            "color": str(row[c1_c]) if c1_c and pd.notna(row[c1_c]) else "#1E293B",
+            "color2": str(row[c2_c]) if c2_c and pd.notna(row[c2_c]) else "#00E676",
+            "nick": str(row[name_c]) if name_c and pd.notna(row[name_c]) else ab,
+        }
+        meta[ab] = entry
+    # Alias safety
+    for src, dst in [("LA", "LAR"), ("LAR", "LA"), ("WAS", "WSH"), ("JAX", "JAC")]:
+        if src in meta and dst not in meta:
+            meta[dst] = meta[src]
+    return meta
+
 def build_active_player_filters(rosters: pd.DataFrame, depth: pd.DataFrame, injuries: pd.DataFrame, players: pd.DataFrame):
-    """
-    Returns:
-      active_team_map: dict[gsis_id -> current_team] for ACT players only
-      ruled_out_ids: set[gsis_id] for Out/Doubtful/IR players
-      qb1_by_team: dict[team -> gsis_id] for confirmed starting QB1s
-      depth_rank_map: dict[(team, gsis_id) -> int best offensive depth rank]
-      filter_status: list[str] labels of active filters
-    """
     active_team_map: dict[str, str] = {}
     ruled_out_ids: set[str] = set()
     qb1_by_team: dict[str, str] = {}
     depth_rank_map: dict[tuple[str, str], int] = {}
+    jersey_map: dict[str, str] = {}
+    headshot_map: dict[str, str] = {}
     filter_status: list[str] = []
 
-    # 1. Weekly Roster Active Check (filters out waived/cut/IR/PUP/PS players)
+    # 1. Roster Active Check + Jersey Numbers + Headshots
     if not rosters.empty:
         id_c = pick_col(rosters, ["gsis_id", "player_id"])
         tm_c = pick_col(rosters, ["team", "club_code"])
         st_c = pick_col(rosters, ["status"])
         wk_c = pick_col(rosters, ["week"])
+        jn_c = pick_col(rosters, ["jersey_number"])
+        hs_c = pick_col(rosters, ["headshot_url"])
         if id_c and tm_c:
             r_df = rosters.copy()
             if wk_c and r_df[wk_c].notna().any():
-                max_r_wk = r_df[wk_c].max()
-                r_df = r_df[r_df[wk_c] == max_r_wk]
+                r_df = r_df[r_df[wk_c] == r_df[wk_c].max()]
+
+            # Pull jersey numbers & headshots before status filter
+            for _, row in r_df.iterrows():
+                pid = str(row[id_c]) if pd.notna(row[id_c]) else ""
+                if not pid:
+                    continue
+                if jn_c and pd.notna(row[jn_c]):
+                    jn = clean_jersey(row[jn_c])
+                    if jn:
+                        jersey_map[pid] = jn
+                if hs_c and pd.notna(row[hs_c]):
+                    url = str(row[hs_c]).strip()
+                    if url.startswith("http"):
+                        headshot_map[pid] = url
+
             if st_c:
                 st_upper = r_df[st_c].astype(str).str.upper().str.strip()
                 r_active = r_df[st_upper.isin(["ACT", "ACTIVE"])]
@@ -320,7 +514,16 @@ def build_active_player_filters(rosters: pd.DataFrame, depth: pd.DataFrame, inju
             if active_team_map:
                 filter_status.append("Active Rosters")
 
-    # 2. Injury Report Check (filters out Out / Doubtful / IR)
+    # Supplement headshots from load_player_stats if missing
+    if not players.empty and "player_id" in players.columns and "headshot_url" in players.columns:
+        hs_rows = players[["player_id", "headshot_url"]].dropna().drop_duplicates(subset=["player_id"], keep="last")
+        for _, row in hs_rows.iterrows():
+            pid = str(row["player_id"])
+            url = str(row["headshot_url"]).strip()
+            if pid not in headshot_map and url.startswith("http"):
+                headshot_map[pid] = url
+
+    # 2. Injury Report Check
     if not injuries.empty:
         id_c = pick_col(injuries, ["gsis_id", "player_id"])
         st_c = pick_col(injuries, ["report_status", "game_status"])
@@ -335,7 +538,7 @@ def build_active_player_filters(rosters: pd.DataFrame, depth: pd.DataFrame, inju
                 ruled_out_ids.add(pid)
             filter_status.append("Injury Report")
 
-    # 3. Depth Chart Check (handles 2025/2026 ESPN dt/pos_rank AND legacy week/depth_team)
+    # 3. Depth Chart Check
     if not depth.empty:
         id_c = pick_col(depth, ["gsis_id", "player_id"])
         tm_c = pick_col(depth, ["team", "club_code"])
@@ -345,40 +548,26 @@ def build_active_player_filters(rosters: pd.DataFrame, depth: pd.DataFrame, inju
         if id_c and tm_c and pos_c and rank_c:
             dc = depth.copy()
             if dt_c and dc[dt_c].notna().any():
-                # Take the latest snapshot per team
-                latest_per_team = dc.groupby(tm_c)[dt_c].transform("max")
-                dc = dc[dc[dt_c] == latest_per_team]
-
+                dc = dc[dc[dt_c] == dc.groupby(tm_c)[dt_c].transform("max")]
             dc["_pos"] = dc[pos_c].astype(str).str.upper().str.strip()
             dc["_rank"] = pd.to_numeric(dc[rank_c], errors="coerce")
-            # Restrict to offensive skill positions so KR/PR rank #1 doesn't spoof WR1
             dc = dc[dc["_pos"].isin(["QB", "RB", "FB", "WR", "TE"]) & dc["_rank"].notna()]
 
             for _, row in dc[[tm_c, id_c, "_pos", "_rank"]].dropna().iterrows():
-                tm = str(row[tm_c])
-                pid = str(row[id_c])
-                pos = str(row["_pos"])
-                rk = int(row["_rank"])
-
-                # Skip players explicitly waived/inactive or ruled out
+                tm, pid, pos, rk = str(row[tm_c]), str(row[id_c]), str(row["_pos"]), int(row["_rank"])
                 if pid in ruled_out_ids:
                     continue
                 if active_team_map and active_team_map.get(pid) != tm:
                     continue
-
-                prev_rk = depth_rank_map.get((tm, pid), 99)
-                if rk < prev_rk:
+                if rk < depth_rank_map.get((tm, pid), 99):
                     depth_rank_map[(tm, pid)] = rk
-
-                # Track lowest-ranked active QB per team as QB1
                 if pos == "QB":
                     if tm not in qb1_by_team or rk < depth_rank_map.get((tm, qb1_by_team[tm]), 99):
                         qb1_by_team[tm] = pid
-
             if depth_rank_map:
                 filter_status.append("Depth Charts")
 
-    # 4. Fallback QB1 detection from most recent completed game for any team missing from depth charts
+    # 4. Fallback QB1 from recent starts
     p_tm_c = pick_col(players, ["team", "recent_team"])
     att_c = pick_col(players, ["attempts", "passing_attempts"])
     if p_tm_c and att_c and "position" in players.columns:
@@ -399,7 +588,7 @@ def build_active_player_filters(rosters: pd.DataFrame, depth: pd.DataFrame, inju
                 qb1_by_team[tm] = pid
                 break
 
-    return active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, filter_status
+    return active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, jersey_map, headshot_map, filter_status
 
 def build_team_epa(pbp: pd.DataFrame):
     df = pbp[
@@ -447,6 +636,58 @@ def build_team_epa(pbp: pd.DataFrame):
     lg_rush = float(df[df["play_type"] == "run"]["epa"].mean())
     return stats, lg_epa, lg_pass, lg_rush
 
+def build_first_drive_metrics(pbp: pd.DataFrame):
+    """Extracts every team's opening offensive drive stats + player 1st-drive receptions & QB pass yds."""
+    if pbp.empty or "fixed_drive" not in pbp.columns or "fixed_drive_result" not in pbp.columns:
+        return pd.DataFrame(), {}, {}
+
+    reg = pbp[
+        (pbp["season_type"] == "REG")
+        & (pbp["posteam"].notna())
+        & (pbp["defteam"].notna())
+        & (pbp["fixed_drive"].notna())
+        & (pbp["posteam"] != "")
+    ].copy()
+
+    scrim = reg[reg["play_type"].isin(["pass", "run", "punt", "field_goal"])]
+    if scrim.empty:
+        return pd.DataFrame(), {}, {}
+
+    # Each team's first offensive drive per game
+    first_drv_keys = scrim.groupby(["game_id", "posteam"], as_index=False)["fixed_drive"].min()
+    fd = reg.merge(first_drv_keys, on=["game_id", "posteam", "fixed_drive"], how="inner")
+
+    # Team 1st drive outcomes
+    drv_res = fd.groupby(["game_id", "posteam", "defteam"], as_index=False)["fixed_drive_result"].first()
+    res_up = drv_res["fixed_drive_result"].fillna("").astype(str).str.upper()
+    drv_res["scored"] = res_up.isin(["TOUCHDOWN", "FIELD GOAL"]).astype(float)
+    drv_res["td"] = (res_up == "TOUCHDOWN").astype(float)
+
+    off_fd = drv_res.groupby("posteam")[["scored", "td"]].mean().rename(
+        columns={"scored": "off_fd_score", "td": "off_fd_td"}
+    )
+    def_fd = drv_res.groupby("defteam")[["scored", "td"]].mean().rename(
+        columns={"scored": "def_fd_score", "td": "def_fd_td"}
+    )
+    team_fd = pd.concat([off_fd, def_fd], axis=1).fillna(0.35)
+
+    # Player 1st-drive reception game counts (how many games with 1+ catch on 1st drive)
+    rec_fd_games: dict[str, int] = {}
+    if "complete_pass" in fd.columns and "receiver_player_id" in fd.columns:
+        recs = fd[(fd["complete_pass"] == 1) & (fd["receiver_player_id"].notna())]
+        rec_fd_games = recs.groupby("receiver_player_id")["game_id"].nunique().to_dict()
+
+    # QB 1st-drive passing yards per game
+    qb_fd_yds: dict[str, list[float]] = {}
+    if "passer_player_id" in fd.columns and "passing_yards" in fd.columns:
+        p_plays = fd[fd["passer_player_id"].notna()].copy()
+        p_plays["passing_yards"] = p_plays["passing_yards"].fillna(0.0)
+        qb_g = p_plays.groupby(["passer_player_id", "game_id"])["passing_yards"].sum().reset_index()
+        for pid, grp in qb_g.groupby("passer_player_id"):
+            qb_fd_yds[str(pid)] = grp["passing_yards"].tolist()
+
+    return team_fd, {str(k): int(v) for k, v in rec_fd_games.items()}, qb_fd_yds
+
 def build_parlay(legs_pool: list[dict], min_dec: float, max_dec: float, mode: str, target_legs: int = 8) -> list[dict]:
     selected = []
     used_games = set()
@@ -456,8 +697,8 @@ def build_parlay(legs_pool: list[dict], min_dec: float, max_dec: float, mode: st
 
     if mode == "conservative":
         ranked = sorted(
-            [l for l in legs_pool if l["model_prob"] >= 0.55 and l["book_odds"] <= 140],
-            key=lambda x: (x["model_prob"] * 0.7 + max(x["ev"], -0.05) * 0.3),
+            [l for l in legs_pool if l["model_prob"] >= 0.56 and l["book_odds"] <= 135],
+            key=lambda x: (x["model_prob"] * 0.72 + max(x["ev"], -0.05) * 0.28),
             reverse=True,
         )
         for leg in ranked:
@@ -486,7 +727,7 @@ def build_parlay(legs_pool: list[dict], min_dec: float, max_dec: float, mode: st
 
     if mode == "balanced":
         ranked = sorted(
-            [l for l in legs_pool if l["model_prob"] >= 0.51 and -240 <= l["book_odds"] <= 170],
+            [l for l in legs_pool if l["model_prob"] >= 0.44 and -240 <= l["book_odds"] <= 220],
             key=lambda x: x["ev"],
             reverse=True,
         )
@@ -503,8 +744,9 @@ def build_parlay(legs_pool: list[dict], min_dec: float, max_dec: float, mode: st
                 break
         return selected
 
+    # Juiced (+1,000+ up to Max Slate) — allows rich mix of Games + Props + TDs + 1st Drives
     ranked = sorted(
-        [l for l in legs_pool if l["model_prob"] >= 0.46 and l["book_odds"] >= -180],
+        [l for l in legs_pool if l["model_prob"] >= 0.30 and l["book_odds"] >= -185],
         key=lambda x: (x["ev"], x["model_prob"]),
         reverse=True,
     )
@@ -522,17 +764,18 @@ def build_parlay(legs_pool: list[dict], min_dec: float, max_dec: float, mode: st
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def compute_week_bundle(season: int, selected_week: int) -> dict:
-    """Precomputes EVERYTHING for the selected week once per hour so every tap is instant."""
-    pbp, sched, players, rosters, depth, injuries = load_raw_nfl_data(season)
+    pbp, sched, players, teams, rosters, depth, injuries = load_raw_nfl_data(season)
     if "season" in sched.columns:
         sched = sched[sched["season"] == season]
     reg_sched = sched[sched["game_type"] == "REG"].copy()
     completed = reg_sched.dropna(subset=["home_score", "away_score"])
     lg_ppg = float((completed["home_score"].mean() + completed["away_score"].mean()) / 2) if not completed.empty else 22.5
 
+    team_meta = build_team_meta(teams)
     team_epa, lg_epa, lg_pass, lg_rush = build_team_epa(pbp)
-    active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, filter_status = build_active_player_filters(
-        rosters, depth, injuries, players
+    team_fd, rec_fd_games, qb_fd_yds = build_first_drive_metrics(pbp)
+    active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, jersey_map, headshot_map, filter_status = (
+        build_active_player_filters(rosters, depth, injuries, players)
     )
 
     week_games = reg_sched[reg_sched["week"] == selected_week].copy()
@@ -574,12 +817,12 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             away_ml = int(away_ml_raw)
         elif pd.notna(vegas_spread):
             vegas_home_win_p = norm_cdf(float(vegas_spread) / SPREAD_SD)
-            home_ml = vigged_ml_from_prob(vegas_home_win_p)
-            away_ml = vigged_ml_from_prob(1.0 - vegas_home_win_p)
+            home_ml = vigged_odds_from_prob(vegas_home_win_p)
+            away_ml = vigged_odds_from_prob(1.0 - vegas_home_win_p)
         else:
             vegas_home_win_p = model_home_win_p
-            home_ml = vigged_ml_from_prob(model_home_win_p)
-            away_ml = vigged_ml_from_prob(model_away_win_p)
+            home_ml = vigged_odds_from_prob(model_home_win_p)
+            away_ml = vigged_odds_from_prob(model_away_win_p)
 
         vegas_away_win_p = 1.0 - vegas_home_win_p
 
@@ -625,11 +868,12 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
 
         matchup_key = f"{away} @ {home}"
 
-        # Build the 6 tap-ready legs with conflict_keys so opposing sides auto-swap
         away_sp_leg = {
             "id": f"sp_{away}_{home}",
             "conflict_key": f"game_spread_{away}_{home}",
             "game": matchup_key,
+            "team": away,
+            "player_ids": [],
             "type_group": "game",
             "market": "Spread",
             "label": away_sp_label,
@@ -641,6 +885,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             "id": f"sp_{home}_{away}",
             "conflict_key": f"game_spread_{away}_{home}",
             "game": matchup_key,
+            "team": home,
+            "player_ids": [],
             "type_group": "game",
             "market": "Spread",
             "label": home_sp_label,
@@ -652,6 +898,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             "id": f"ml_{away}_{home}",
             "conflict_key": f"game_ml_{away}_{home}",
             "game": matchup_key,
+            "team": away,
+            "player_ids": [],
             "type_group": "game",
             "market": "Moneyline",
             "label": f"{away} ML",
@@ -663,6 +911,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             "id": f"ml_{home}_{away}",
             "conflict_key": f"game_ml_{away}_{home}",
             "game": matchup_key,
+            "team": home,
+            "player_ids": [],
             "type_group": "game",
             "market": "Moneyline",
             "label": f"{home} ML",
@@ -674,6 +924,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             "id": f"tot_over_{away}_{home}",
             "conflict_key": f"game_total_{away}_{home}",
             "game": matchup_key,
+            "team": home,
+            "player_ids": [],
             "type_group": "game",
             "market": "Total",
             "label": f"{away}/{home} Over {v_tot:.1f}",
@@ -685,6 +937,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             "id": f"tot_under_{away}_{home}",
             "conflict_key": f"game_total_{away}_{home}",
             "game": matchup_key,
+            "team": away,
+            "player_ids": [],
             "type_group": "game",
             "market": "Total",
             "label": f"{away}/{home} Under {v_tot:.1f}",
@@ -736,156 +990,297 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
 
     games_list.sort(key=lambda x: x["abs_spread_edge"], reverse=True)
 
-    # Precompute Active-Only Player Props for every game in the week
+    # Prepare derived stat columns on player_stats safely
     team_col = pick_col(players, ["team", "recent_team"])
     name_col = pick_col(players, ["player_display_name", "player_name"])
     att_col = pick_col(players, ["attempts", "passing_attempts"])
+    int_col = pick_col(players, ["passing_interceptions", "interceptions"])
     p_reg = players[players["season_type"] == "REG"].copy() if not players.empty else pd.DataFrame()
 
-    # Latest completed week per team (for recency checks)
+    if not p_reg.empty:
+        for c in ["passing_yards", "rushing_yards", "receiving_yards", "rushing_tds", "receiving_tds", "passing_tds", "completions", "attempts", "carries", "receptions"]:
+            if c not in p_reg.columns:
+                p_reg[c] = 0.0
+            p_reg[c] = p_reg[c].fillna(0.0).astype(float)
+        if int_col and int_col != "passing_interceptions":
+            p_reg["passing_interceptions"] = p_reg[int_col].fillna(0.0).astype(float)
+        elif "passing_interceptions" not in p_reg.columns:
+            p_reg["passing_interceptions"] = 0.0
+        else:
+            p_reg["passing_interceptions"] = p_reg["passing_interceptions"].fillna(0.0).astype(float)
+
+        p_reg["rush_rec_yards"] = p_reg["rushing_yards"] + p_reg["receiving_yards"]
+        p_reg["pass_rush_yards"] = p_reg["passing_yards"] + p_reg["rushing_yards"]
+        p_reg["anytime_tds"] = p_reg["rushing_tds"] + p_reg["receiving_tds"]
+
     team_last_wk = p_reg.groupby(team_col)["week"].max().to_dict() if not p_reg.empty and team_col else {}
 
     def get_opp_mult(opp_team: str, play_kind: str) -> float:
         if opp_team not in team_epa.index:
             return 1.0
-        diff = (
-            team_epa.loc[opp_team, "def_pass_blend"] - lg_pass
-            if play_kind == "pass"
-            else team_epa.loc[opp_team, "def_rush_blend"] - lg_rush
-        )
+        if play_kind == "pass":
+            diff = team_epa.loc[opp_team, "def_pass_blend"] - lg_pass
+        elif play_kind == "rush":
+            diff = team_epa.loc[opp_team, "def_rush_blend"] - lg_rush
+        else:
+            diff = team_epa.loc[opp_team, "def_epa_blend"] - lg_epa
         return float(np.clip(1.0 + diff * 0.75, 0.85, 1.15))
 
+    # Containers per game
     props_by_game: dict[str, dict[str, list[dict]]] = {}
+    td_scorers_by_game: dict[str, list[dict]] = {}
+    td_combos_by_game: dict[str, list[dict]] = {}
+    first_drive_by_game: dict[str, dict] = {}
+
     for g in games_list:
         away, home = g["away"], g["home"]
         m_key = g["matchup"]
-        props_by_game[m_key] = {}
+        props_by_game[m_key] = {k: [] for k in STANDARD_PROP_SPECS}
+        td_scorers_by_game[m_key] = []
+        td_combos_by_game[m_key] = []
+
+        # --- TEAM 1ST DRIVE METRICS ---
+        team_fd_cards = []
+        for off_tm, def_tm in [(away, home), (home, away)]:
+            if not team_fd.empty and off_tm in team_fd.index and def_tm in team_fd.index:
+                off_sc = float(team_fd.loc[off_tm, "off_fd_score"])
+                def_sc = float(team_fd.loc[def_tm, "def_fd_score"])
+                off_td = float(team_fd.loc[off_tm, "off_fd_td"])
+                def_td = float(team_fd.loc[def_tm, "def_fd_td"])
+            else:
+                off_sc, def_sc, off_td, def_td = 0.36, 0.36, 0.22, 0.22
+
+            p_score = float(np.clip(0.55 * off_sc + 0.45 * def_sc, 0.14, 0.72))
+            p_td = float(np.clip(0.55 * off_td + 0.45 * def_td, 0.08, 0.55))
+            # Market anchor = league average blended with team baseline
+            mkt_sc = float(np.clip(0.5 * off_sc + 0.5 * 0.37, 0.18, 0.65))
+            mkt_td = float(np.clip(0.5 * off_td + 0.5 * 0.22, 0.10, 0.48))
+
+            score_yes = {
+                "id": f"fd_score_{off_tm}_{def_tm}_yes",
+                "conflict_key": f"fd_score_{off_tm}_{def_tm}",
+                "game": m_key,
+                "team": off_tm,
+                "player_ids": [],
+                "type_group": "first_drive",
+                "market": "1st Drive Score",
+                "label": f"{off_tm} 1st Drive Score (Yes)",
+                "model_prob": p_score,
+                "book_odds": vigged_odds_from_prob(mkt_sc, vig=0.06),
+                "detail": f"Off {off_sc*100:.0f}% vs {def_tm} Def {def_sc*100:.0f}% ({p_score*100:.0f}%)",
+            }
+            score_no = {
+                "id": f"fd_score_{off_tm}_{def_tm}_no",
+                "conflict_key": f"fd_score_{off_tm}_{def_tm}",
+                "game": m_key,
+                "team": off_tm,
+                "player_ids": [],
+                "type_group": "first_drive",
+                "market": "1st Drive Score",
+                "label": f"{off_tm} 1st Drive Score (No)",
+                "model_prob": 1.0 - p_score,
+                "book_odds": vigged_odds_from_prob(1.0 - mkt_sc, vig=0.06),
+                "detail": f"Model Punt/Stop chance: {(1.0-p_score)*100:.0f}%",
+            }
+            td_yes = {
+                "id": f"fd_td_{off_tm}_{def_tm}_yes",
+                "conflict_key": f"fd_td_{off_tm}_{def_tm}",
+                "game": m_key,
+                "team": off_tm,
+                "player_ids": [],
+                "type_group": "first_drive",
+                "market": "1st Drive TD",
+                "label": f"{off_tm} 1st Drive TD (Yes)",
+                "model_prob": p_td,
+                "book_odds": vigged_odds_from_prob(mkt_td, vig=0.07),
+                "detail": f"Off TD {off_td*100:.0f}% vs {def_tm} Allowed {def_td*100:.0f}% ({p_td*100:.0f}%)",
+            }
+            team_fd_cards.append({
+                "team": off_tm,
+                "opp": def_tm,
+                "p_score": p_score,
+                "p_td": p_td,
+                "off_sc": off_sc,
+                "def_sc": def_sc,
+                "score_yes": score_yes,
+                "score_no": score_no,
+                "td_yes": td_yes,
+            })
+
+            for l_cand in [score_yes, score_no, td_yes]:
+                ev = l_cand["model_prob"] * american_to_decimal(l_cand["book_odds"]) - 1.0
+                if ev >= 0.01 and l_cand["model_prob"] >= 0.34:
+                    c = dict(l_cand)
+                    c["ev"] = ev
+                    candidate_legs.append(c)
+
+        fd_rec_cards = []
+        fd_qb_cards = []
 
         if p_reg.empty or not team_col or not name_col:
-            for plabel in PROP_SPECS:
-                props_by_game[m_key][plabel] = []
+            first_drive_by_game[m_key] = {"teams": team_fd_cards, "recs": [], "qbs": []}
             continue
 
-        # Match players whose CURRENT active team (or latest team if rosters empty) is home/away
-        g_players = p_reg[p_reg[team_col].isin([away, home])].copy()
+        # Active players on away or home
         if active_team_map:
-            # Also pull stats from earlier teams if a player was traded onto home/away
             active_ids_in_game = {pid for pid, tm in active_team_map.items() if tm in (away, home)}
             g_players = p_reg[p_reg["player_id"].astype(str).isin(active_ids_in_game)].copy()
             g_players["_cur_team"] = g_players["player_id"].astype(str).map(active_team_map)
         else:
+            g_players = p_reg[p_reg[team_col].isin([away, home])].copy()
             g_players["_cur_team"] = g_players[team_col]
 
-        for plabel, (pos_group, stat_col, kind, min_avg) in PROP_SPECS.items():
-            if stat_col not in g_players.columns:
-                props_by_game[m_key][plabel] = []
+        # Build verified active player records once per game
+        active_roster_groups = []
+        for (pid_raw, pteam), grp in g_players.groupby(["player_id", "_cur_team"]):
+            pid = str(pid_raw)
+            if pid in ruled_out_ids:
+                continue
+            if active_team_map and active_team_map.get(pid) != pteam:
                 continue
 
-            if pos_group == "WR/TE":
-                sub = g_players[g_players["position"].isin(["WR", "TE", "RB"])]
+            grp = grp.sort_values("week")
+            pname = str(grp[name_col].dropna().iloc[-1]) if grp[name_col].notna().any() else pid
+            ppos = str(grp["position"].dropna().iloc[-1]) if grp["position"].notna().any() else ""
+            if ppos not in ("QB", "RB", "WR", "TE"):
+                continue
+
+            if ppos == "QB":
+                expected_qb1 = qb1_by_team.get(pteam)
+                if expected_qb1 is not None and pid != expected_qb1:
+                    continue
+                role_tag = "QB1"
             else:
-                sub = g_players[g_players["position"] == pos_group]
+                rk = depth_rank_map.get((pteam, pid), 99)
+                last_played = int(grp["week"].max())
+                tm_latest = int(team_last_wk.get(pteam, last_played))
+                played_recently = (tm_latest - last_played) <= 2
+                max_allowed_rk = 2 if ppos in ("RB", "TE") else 3
+                if not played_recently and rk > max_allowed_rk:
+                    continue
+                role_tag = f"{ppos}{rk}" if rk <= 3 else ppos
 
+            opp = away if pteam == home else home
+            active_roster_groups.append({
+                "pid": pid,
+                "player": pname,
+                "team": pteam,
+                "opp": opp,
+                "pos": ppos,
+                "role_tag": role_tag,
+                "jersey": jersey_map.get(pid, ""),
+                "headshot": headshot_map.get(pid, ""),
+                "grp": grp,
+            })
+
+        # --- A. STANDARD OVER/UNDER PROPS ---
+        for plabel, (pos_group, stat_col, kind, min_avg, dist_type) in STANDARD_PROP_SPECS.items():
+            allowed_pos = set(pos_group.split("/"))
             rows = []
-            for (pid_raw, pteam), grp in sub.groupby(["player_id", "_cur_team"]):
-                pid = str(pid_raw)
-                # Strict active & injury filter
-                if pid in ruled_out_ids:
+            for pinfo in active_roster_groups:
+                if pinfo["pos"] not in allowed_pos:
                     continue
-                if active_team_map and active_team_map.get(pid) != pteam:
-                    continue
-
-                grp = grp.sort_values("week")
-                pname = str(grp[name_col].dropna().iloc[-1]) if grp[name_col].notna().any() else pid
-                ppos = str(grp["position"].dropna().iloc[-1]) if grp["position"].notna().any() else pos_group
-
-                # STRICT QB1 CHECK: blocks backups like Tanner McKee & waived QBs
-                if pos_group == "QB":
-                    expected_qb1 = qb1_by_team.get(pteam)
-                    if expected_qb1 is not None and pid != expected_qb1:
-                        continue
-                    # Ignore mop-up/kneel-down appearances (<10 attempts) when calculating starter averages
+                grp = pinfo["grp"]
+                if pinfo["pos"] == "QB" and stat_col in ("passing_yards", "passing_tds", "pass_rush_yards", "completions", "attempts", "passing_interceptions"):
                     if att_col and att_col in grp.columns:
-                        real_starts = grp[grp[att_col].fillna(0) >= 10]
+                        real_starts = grp[grp[att_col] >= 10]
                         if not real_starts.empty:
                             grp = real_starts
-                    vals = grp[stat_col].fillna(0).astype(float)
+                    vals = grp[stat_col]
                     if len(vals) < 1:
                         continue
-                    # Stabilize small-sample new starters (e.g. 1-2 starts) lightly toward league avg
-                    raw_season = float(vals.mean())
-                    raw_last4 = float(vals.tail(4).mean())
+                    raw_s = float(vals.mean())
+                    raw_l4 = float(vals.tail(4).mean())
                     if len(vals) < 3:
-                        prior = 210.0 if stat_col == "passing_yards" else 1.25
-                        weight = len(vals) / 3.0
-                        season_avg = weight * raw_season + (1.0 - weight) * prior
+                        priors = {
+                            "passing_yards": 210.0,
+                            "passing_tds": 1.25,
+                            "pass_rush_yards": 225.0,
+                            "completions": 19.5,
+                            "attempts": 30.0,
+                            "passing_interceptions": 0.70,
+                        }
+                        w = len(vals) / 3.0
+                        season_avg = w * raw_s + (1.0 - w) * priors.get(stat_col, raw_s)
                         last4_avg = season_avg
                     else:
-                        season_avg = raw_season
-                        last4_avg = raw_last4
-                    if season_avg < min_avg:
-                        continue
-                    role_tag = "QB1"
+                        season_avg = raw_s
+                        last4_avg = raw_l4
                 else:
-                    # Skill players: keep active rotation (top depth chart OR played in last 2 team games)
-                    rk = depth_rank_map.get((pteam, pid), 99)
-                    last_played = int(grp["week"].max())
-                    tm_latest = int(team_last_wk.get(pteam, last_played))
-                    played_recently = (tm_latest - last_played) <= 2
-
-                    max_allowed_rk = 2 if ppos in ("RB", "TE") else 3
-                    if not played_recently and rk > max_allowed_rk:
-                        continue
-
-                    vals = grp[stat_col].fillna(0).astype(float)
-                    if len(vals) < 2 or vals.mean() < min_avg:
+                    vals = grp[stat_col]
+                    if len(vals) < 2:
                         continue
                     season_avg = float(vals.mean())
                     last4_avg = float(vals.tail(4).mean())
-                    role_tag = f"{ppos}{rk}" if rk <= 3 else ppos
 
-                std_val = max(float(vals.std(ddof=0)), season_avg * 0.22, 0.75)
-                opp = away if pteam == home else home
-                mult = get_opp_mult(opp, kind)
+                if season_avg < min_avg:
+                    continue
+
+                mult = get_opp_mult(pinfo["opp"], kind)
                 proj = (0.60 * season_avg + 0.40 * last4_avg) * mult
+                std_val = max(float(vals.std(ddof=0)), season_avg * 0.22, 0.75)
 
-                est_line = math.floor(season_avg) + 0.5
-                z = (proj - est_line) / std_val
-                p_over = float(np.clip(norm_cdf(z), 0.15, 0.85))
-                p_under = 1.0 - p_over
-                conflict_key = f"prop_{pid}_{plabel}"
+                if dist_type == "poisson_15":
+                    est_line = 1.5
+                    p_over = float(np.clip(poisson_ge_2(proj), 0.12, 0.86))
+                    p_under = 1.0 - p_over
+                    mkt_over = float(np.clip(poisson_ge_2(season_avg), 0.15, 0.82))
+                    over_odds = vigged_odds_from_prob(mkt_over, vig=0.06)
+                    under_odds = vigged_odds_from_prob(1.0 - mkt_over, vig=0.06)
+                elif dist_type == "poisson_05":
+                    est_line = 0.5
+                    p_over = float(np.clip(poisson_ge_1(proj), 0.15, 0.84))
+                    p_under = 1.0 - p_over
+                    mkt_over = float(np.clip(poisson_ge_1(season_avg), 0.18, 0.80))
+                    over_odds = vigged_odds_from_prob(mkt_over, vig=0.06)
+                    under_odds = vigged_odds_from_prob(1.0 - mkt_over, vig=0.06)
+                else:
+                    est_line = math.floor(season_avg) + 0.5
+                    z = (proj - est_line) / std_val
+                    p_over = float(np.clip(norm_cdf(z), 0.15, 0.85))
+                    p_under = 1.0 - p_over
+                    over_odds = -115
+                    under_odds = -115
 
+                conflict_key = f"prop_{pinfo['pid']}_{plabel}"
                 over_leg = {
-                    "id": f"prop_{pid}_{plabel}_Over",
+                    "id": f"prop_{pinfo['pid']}_{plabel}_Over",
                     "conflict_key": conflict_key,
                     "game": m_key,
+                    "team": pinfo["team"],
+                    "player_ids": [pinfo["pid"]],
                     "type_group": "prop",
                     "market": plabel,
-                    "label": f"{pname} Over {est_line} {plabel}",
+                    "label": f"{pinfo['player']} Over {est_line} {plabel}",
                     "model_prob": p_over,
-                    "book_odds": -115,
+                    "book_odds": over_odds,
                     "detail": f"Model projects {proj:.1f} ({p_over*100:.0f}% Over)",
                 }
                 under_leg = {
-                    "id": f"prop_{pid}_{plabel}_Under",
+                    "id": f"prop_{pinfo['pid']}_{plabel}_Under",
                     "conflict_key": conflict_key,
                     "game": m_key,
+                    "team": pinfo["team"],
+                    "player_ids": [pinfo["pid"]],
                     "type_group": "prop",
                     "market": plabel,
-                    "label": f"{pname} Under {est_line} {plabel}",
+                    "label": f"{pinfo['player']} Under {est_line} {plabel}",
                     "model_prob": p_under,
-                    "book_odds": -115,
+                    "book_odds": under_odds,
                     "detail": f"Model projects {proj:.1f} ({p_under*100:.0f}% Under)",
                 }
 
                 rows.append({
-                    "player_id": pid,
-                    "player": pname,
-                    "team": pteam,
-                    "opp": opp,
-                    "pos": ppos,
-                    "role_tag": role_tag,
+                    "player_id": pinfo["pid"],
+                    "player": pinfo["player"],
+                    "team": pinfo["team"],
+                    "opp": pinfo["opp"],
+                    "pos": pinfo["pos"],
+                    "role_tag": pinfo["role_tag"],
+                    "jersey": pinfo["jersey"],
+                    "headshot": pinfo["headshot"],
                     "prop_label": plabel,
+                    "dist_type": dist_type,
                     "conflict_key": conflict_key,
                     "proj": proj,
                     "est_line": est_line,
@@ -895,6 +1290,8 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
                     "mult_pct": (mult - 1.0) * 100.0,
                     "p_over": p_over,
                     "p_under": p_under,
+                    "over_odds": over_odds,
+                    "under_odds": under_odds,
                     "history": vals.tolist(),
                     "over_leg": over_leg,
                     "under_leg": under_leg,
@@ -903,64 +1300,357 @@ def compute_week_bundle(season: int, selected_week: int) -> dict:
             rows.sort(key=lambda x: x["proj"], reverse=True)
             props_by_game[m_key][plabel] = rows
 
-            # Feed only verified active starters into Auto-Parlays
-            if plabel in ("Pass Yds", "Rush Yds", "Rec Yds"):
+            # Feed top standard props into Auto-Parlays
+            if plabel in ("Pass Yds", "Pass TDs", "Pass + Rush", "Completions", "Rush Yds", "Carries", "Rec Yds", "Receptions", "Rush + Rec"):
                 for pr in rows[:2]:
                     best_leg = pr["over_leg"] if pr["p_over"] >= pr["p_under"] else pr["under_leg"]
-                    if best_leg["model_prob"] >= 0.54:
+                    ev = best_leg["model_prob"] * american_to_decimal(best_leg["book_odds"]) - 1.0
+                    if best_leg["model_prob"] >= 0.54 and ev >= -0.02:
                         cand = dict(best_leg)
-                        cand["ev"] = cand["model_prob"] * american_to_decimal(cand["book_odds"]) - 1.0
+                        cand["ev"] = ev
                         candidate_legs.append(cand)
 
-    # Pre-build all Auto-Parlay tiers once per week
-    parlays = {
-        "conservative": build_parlay(candidate_legs, 2.00, 4.00, "conservative"),
-        "balanced": build_parlay(candidate_legs, 4.01, 11.00, "balanced"),
-        "juiced": {
-            "6 Legs": build_parlay(candidate_legs, 11.01, 99999.0, "juiced", target_legs=6),
-            "8 Legs": build_parlay(candidate_legs, 11.01, 99999.0, "juiced", target_legs=8),
-            "10 Legs": build_parlay(candidate_legs, 11.01, 99999.0, "juiced", target_legs=10),
-            "MAX SLATE": build_parlay(candidate_legs, 11.01, 99999.0, "juiced", target_legs=16),
-        },
-    }
+        # --- B. ANYTIME TD & 2+ TDs ---
+        td_cards = []
+        for pinfo in active_roster_groups:
+            grp = pinfo["grp"]
+            if len(grp) < 2:
+                continue
+            td_vals = grp["anytime_tds"]
+            # Also consider red-zone/volume baseline for RBs/WRs/TEs so high-usage stars always show
+            season_td_pg = float(td_vals.mean())
+            last4_td_pg = float(td_vals.tail(4).mean())
+            if season_td_pg < 0.14 and last4_td_pg < 0.25:
+                continue
+
+            kind = "rush" if pinfo["pos"] in ("RB", "QB") else "pass"
+            mult = get_opp_mult(pinfo["opp"], kind)
+            lam = max((0.60 * season_td_pg + 0.40 * last4_td_pg) * mult, 0.08)
+            p_atd = float(np.clip(poisson_ge_1(lam), 0.10, 0.80))
+            p_2td = float(np.clip(poisson_ge_2(lam), 0.02, 0.48))
+
+            mkt_atd = float(np.clip(poisson_ge_1(max(season_td_pg, 0.10)), 0.10, 0.76))
+            mkt_2td = float(np.clip(poisson_ge_2(max(season_td_pg, 0.10)), 0.02, 0.42))
+            atd_odds = vigged_odds_from_prob(mkt_atd, vig=0.07)
+            two_td_odds = vigged_odds_from_prob(mkt_2td, vig=0.09)
+
+            atd_leg = {
+                "id": f"atd_{pinfo['pid']}",
+                "conflict_key": f"td_{pinfo['pid']}",
+                "game": m_key,
+                "team": pinfo["team"],
+                "player_ids": [pinfo["pid"]],
+                "type_group": "td",
+                "market": "Anytime TD",
+                "label": f"{pinfo['player']} Anytime TD",
+                "model_prob": p_atd,
+                "book_odds": atd_odds,
+                "detail": f"Model {p_atd*100:.0f}% • {season_td_pg:.2f} TD/g (Last 4: {last4_td_pg:.2f})",
+            }
+            two_td_leg = {
+                "id": f"td2_{pinfo['pid']}",
+                "conflict_key": f"td_{pinfo['pid']}",
+                "game": m_key,
+                "team": pinfo["team"],
+                "player_ids": [pinfo["pid"]],
+                "type_group": "td",
+                "market": "2+ TDs",
+                "label": f"{pinfo['player']} 2+ TDs",
+                "model_prob": p_2td,
+                "book_odds": two_td_odds,
+                "detail": f"Model {p_2td*100:.0f}% • Fair {format_odds(prob_to_american(p_2td))}",
+            }
+
+            td_cards.append({
+                "player_id": pinfo["pid"],
+                "player": pinfo["player"],
+                "team": pinfo["team"],
+                "opp": pinfo["opp"],
+                "pos": pinfo["pos"],
+                "role_tag": pinfo["role_tag"],
+                "jersey": pinfo["jersey"],
+                "headshot": pinfo["headshot"],
+                "lam": lam,
+                "season_td_pg": season_td_pg,
+                "last4_td_pg": last4_td_pg,
+                "total_tds": int(td_vals.sum()),
+                "games_played": len(td_vals),
+                "mult_pct": (mult - 1.0) * 100.0,
+                "p_atd": p_atd,
+                "p_2td": p_2td,
+                "atd_odds": atd_odds,
+                "two_td_odds": two_td_odds,
+                "atd_leg": atd_leg,
+                "two_td_leg": two_td_leg,
+            })
+
+        td_cards.sort(key=lambda x: x["p_atd"], reverse=True)
+        td_scorers_by_game[m_key] = td_cards
+
+        for tc in td_cards[:4]:
+            ev = tc["p_atd"] * american_to_decimal(tc["atd_odds"]) - 1.0
+            if tc["p_atd"] >= 0.34 and ev >= 0.0:
+                c = dict(tc["atd_leg"])
+                c["ev"] = ev
+                candidate_legs.append(c)
+
+        # --- C. COMBINED PLAYER TDs (TEAMMATE DUOS + CROSS-TEAM STARS) ---
+        combo_cards = []
+        away_tds = [t for t in td_cards if t["team"] == away][:2]
+        home_tds = [t for t in td_cards if t["team"] == home][:2]
+
+        combo_pairs = []
+        if len(away_tds) >= 2:
+            combo_pairs.append(("Teammate Duo", away_tds[0], away_tds[1]))
+        if len(home_tds) >= 2:
+            combo_pairs.append(("Teammate Duo", home_tds[0], home_tds[1]))
+        if away_tds and home_tds:
+            combo_pairs.append(("Star Head-to-Head", away_tds[0], home_tds[0]))
+            if len(away_tds) >= 2 and len(home_tds) >= 2:
+                combo_pairs.append(("Secondary Duo", away_tds[1], home_tds[1]))
+
+        for tag, p1, p2 in combo_pairs:
+            lam_sum = p1["lam"] + p2["lam"]
+            base_sum = p1["season_td_pg"] + p2["season_td_pg"]
+            p_comb_2 = float(np.clip(poisson_ge_2(lam_sum), 0.12, 0.85))
+            mkt_comb_2 = float(np.clip(poisson_ge_2(max(base_sum, 0.25)), 0.12, 0.82))
+            comb_2_odds = vigged_odds_from_prob(mkt_comb_2, vig=0.07)
+
+            p_both_1 = float(np.clip(p1["p_atd"] * p2["p_atd"], 0.05, 0.65))
+            mkt_both_1 = float(np.clip(poisson_ge_1(p1["season_td_pg"]) * poisson_ge_1(p2["season_td_pg"]), 0.05, 0.60))
+            both_1_odds = vigged_odds_from_prob(mkt_both_1, vig=0.08)
+
+            ckey = f"combo_td_{p1['player_id']}_{p2['player_id']}"
+            comb_2_leg = {
+                "id": f"comb2td_{p1['player_id']}_{p2['player_id']}",
+                "conflict_key": ckey,
+                "game": m_key,
+                "team": p1["team"],
+                "player_ids": [p1["player_id"], p2["player_id"]],
+                "type_group": "td_combo",
+                "market": "Combined TDs",
+                "label": f"{p1['player']} + {p2['player']} Combined 2+ TDs",
+                "model_prob": p_comb_2,
+                "book_odds": comb_2_odds,
+                "detail": f"Expected {lam_sum:.2f} combined TDs ({p_comb_2*100:.0f}%)",
+            }
+            both_1_leg = {
+                "id": f"both1td_{p1['player_id']}_{p2['player_id']}",
+                "conflict_key": ckey,
+                "game": m_key,
+                "team": p1["team"],
+                "player_ids": [p1["player_id"], p2["player_id"]],
+                "type_group": "td_combo",
+                "market": "Both Score TD",
+                "label": f"{p1['player']} & {p2['player']} Both Score TD",
+                "model_prob": p_both_1,
+                "book_odds": both_1_odds,
+                "detail": f"Model {p_both_1*100:.0f}% • Fair {format_odds(prob_to_american(p_both_1))}",
+            }
+
+            combo_cards.append({
+                "tag": tag,
+                "p1": p1,
+                "p2": p2,
+                "lam_sum": lam_sum,
+                "p_comb_2": p_comb_2,
+                "p_both_1": p_both_1,
+                "comb_2_odds": comb_2_odds,
+                "both_1_odds": both_1_odds,
+                "comb_2_leg": comb_2_leg,
+                "both_1_leg": both_1_leg,
+            })
+
+            ev_c = p_comb_2 * american_to_decimal(comb_2_odds) - 1.0
+            if p_comb_2 >= 0.36 and ev_c >= 0.0:
+                c = dict(comb_2_leg)
+                c["ev"] = ev_c
+                candidate_legs.append(c)
+
+        td_combos_by_game[m_key] = combo_cards
+
+        # --- D. PLAYER 1ST-DRIVE PROPS (RECEPTIONS & QB PASS YDS) ---
+        for pinfo in active_roster_groups:
+            grp = pinfo["grp"]
+            n_g = len(grp)
+            if pinfo["pos"] in ("WR", "TE", "RB") and n_g >= 3 and grp["receptions"].mean() >= 2.5:
+                fd_hits = rec_fd_games.get(pinfo["pid"], 0)
+                raw_rate = min(fd_hits / n_g, 0.90)
+                mult = get_opp_mult(pinfo["opp"], "pass")
+                # Light Bayesian smoothing toward 32%
+                p_fd_rec = float(np.clip(((fd_hits + 0.8) / (n_g + 2.5)) * mult, 0.14, 0.78))
+                mkt_rate = float(np.clip((fd_hits + 1.0) / (n_g + 3.0), 0.16, 0.74))
+                yes_odds = vigged_odds_from_prob(mkt_rate, vig=0.06)
+                no_odds = vigged_odds_from_prob(1.0 - mkt_rate, vig=0.06)
+                ckey = f"fd_rec_{pinfo['pid']}"
+
+                yes_leg = {
+                    "id": f"fd_rec_{pinfo['pid']}_yes",
+                    "conflict_key": ckey,
+                    "game": m_key,
+                    "team": pinfo["team"],
+                    "player_ids": [pinfo["pid"]],
+                    "type_group": "first_drive",
+                    "market": "1st Drive Rec",
+                    "label": f"{pinfo['player']} 1st Drive 1+ Rec",
+                    "model_prob": p_fd_rec,
+                    "book_odds": yes_odds,
+                    "detail": f"Hit in {fd_hits}/{n_g} games ({raw_rate*100:.0f}%) • Model {p_fd_rec*100:.0f}%",
+                }
+                no_leg = {
+                    "id": f"fd_rec_{pinfo['pid']}_no",
+                    "conflict_key": ckey,
+                    "game": m_key,
+                    "team": pinfo["team"],
+                    "player_ids": [pinfo["pid"]],
+                    "type_group": "first_drive",
+                    "market": "1st Drive Rec",
+                    "label": f"{pinfo['player']} 1st Drive 0 Rec",
+                    "model_prob": 1.0 - p_fd_rec,
+                    "book_odds": no_odds,
+                    "detail": f"Model No-Catch chance: {(1.0-p_fd_rec)*100:.0f}%",
+                }
+                fd_rec_cards.append({
+                    "player_id": pinfo["pid"],
+                    "player": pinfo["player"],
+                    "team": pinfo["team"],
+                    "opp": pinfo["opp"],
+                    "role_tag": pinfo["role_tag"],
+                    "jersey": pinfo["jersey"],
+                    "headshot": pinfo["headshot"],
+                    "fd_hits": fd_hits,
+                    "n_g": n_g,
+                    "p_yes": p_fd_rec,
+                    "yes_odds": yes_odds,
+                    "no_odds": no_odds,
+                    "yes_leg": yes_leg,
+                    "no_leg": no_leg,
+                })
+
+            elif pinfo["pos"] == "QB":
+                qb_list = qb_fd_yds.get(pinfo["pid"], [])
+                if len(qb_list) >= 2:
+                    avg_fd_y = float(np.mean(qb_list))
+                    std_fd_y = max(float(np.std(qb_list)), 14.0)
+                    mult = get_opp_mult(pinfo["opp"], "pass")
+                    proj_fd_y = avg_fd_y * mult
+                    line_fd_y = max(math.floor(avg_fd_y) + 0.5, 14.5)
+                    p_ov = float(np.clip(norm_cdf((proj_fd_y - line_fd_y) / std_fd_y), 0.20, 0.80))
+                    p_un = 1.0 - p_ov
+                    ckey = f"fd_qbyds_{pinfo['pid']}"
+                    ov_leg = {
+                        "id": f"fd_qbyds_{pinfo['pid']}_ov",
+                        "conflict_key": ckey,
+                        "game": m_key,
+                        "team": pinfo["team"],
+                        "player_ids": [pinfo["pid"]],
+                        "type_group": "first_drive",
+                        "market": "1st Drive Pass Yds",
+                        "label": f"{pinfo['player']} 1st Drive Over {line_fd_y} Pass Yds",
+                        "model_prob": p_ov,
+                        "book_odds": -115,
+                        "detail": f"Avg {avg_fd_y:.1f} yds on 1st drive • Proj {proj_fd_y:.1f}",
+                    }
+                    un_leg = {
+                        "id": f"fd_qbyds_{pinfo['pid']}_un",
+                        "conflict_key": ckey,
+                        "game": m_key,
+                        "team": pinfo["team"],
+                        "player_ids": [pinfo["pid"]],
+                        "type_group": "first_drive",
+                        "market": "1st Drive Pass Yds",
+                        "label": f"{pinfo['player']} 1st Drive Under {line_fd_y} Pass Yds",
+                        "model_prob": p_un,
+                        "book_odds": -115,
+                        "detail": f"Avg {avg_fd_y:.1f} yds on 1st drive • Proj {proj_fd_y:.1f}",
+                    }
+                    fd_qb_cards.append({
+                        "player_id": pinfo["pid"],
+                        "player": pinfo["player"],
+                        "team": pinfo["team"],
+                        "opp": pinfo["opp"],
+                        "role_tag": "QB1",
+                        "jersey": pinfo["jersey"],
+                        "headshot": pinfo["headshot"],
+                        "avg_fd_y": avg_fd_y,
+                        "proj_fd_y": proj_fd_y,
+                        "line_fd_y": line_fd_y,
+                        "p_ov": p_ov,
+                        "p_un": p_un,
+                        "ov_leg": ov_leg,
+                        "un_leg": un_leg,
+                    })
+
+        fd_rec_cards.sort(key=lambda x: x["p_yes"], reverse=True)
+        first_drive_by_game[m_key] = {
+            "teams": team_fd_cards,
+            "recs": fd_rec_cards[:8],
+            "qbs": fd_qb_cards,
+        }
+
+        for rcard in fd_rec_cards[:2]:
+            ev = rcard["p_yes"] * american_to_decimal(rcard["yes_odds"]) - 1.0
+            if rcard["p_yes"] >= 0.40 and ev >= 0.01:
+                c = dict(rcard["yes_leg"])
+                c["ev"] = ev
+                candidate_legs.append(c)
 
     return {
+        "team_meta": team_meta,
         "games_list": games_list,
         "props_by_game": props_by_game,
-        "parlays": parlays,
+        "td_scorers_by_game": td_scorers_by_game,
+        "td_combos_by_game": td_combos_by_game,
+        "first_drive_by_game": first_drive_by_game,
+        "candidate_legs": candidate_legs,
         "filter_note": " + ".join(filter_status) if filter_status else "Recent Box-Score Active Filter",
     }
 
 # ---------------------------------------------------------
-# 4. INSTANT CALLBACKS (NO DOUBLE RERUNS + CONFLICT LOCK)
+# 4. INSTANT CALLBACKS (CONFLICT LOCK + HIDE PLAYER)
 # ---------------------------------------------------------
 if "slip" not in st.session_state:
     st.session_state.slip = {}
+if "hidden_players" not in st.session_state:
+    st.session_state.hidden_players = {}  # pid -> player_name
 if "active_nav" not in st.session_state:
     st.session_state.active_nav = "🏈 Games"
 if "juiced_size" not in st.session_state:
     st.session_state.juiced_size = "8 Legs"
+if "parlay_mix" not in st.session_state:
+    st.session_state.parlay_mix = "All Markets"
+if "avatar_style" not in st.session_state:
+    st.session_state.avatar_style = "📸 Photos"
 
 def toggle_leg(leg: dict):
-    """Adds/removes a leg and automatically swaps out any conflicting leg (e.g., Over vs Under)."""
     lid = leg["id"]
     if lid in st.session_state.slip:
         del st.session_state.slip[lid]
         return
     ckey = leg.get("conflict_key")
     if ckey:
-        to_remove = [k for k, v in st.session_state.slip.items() if v.get("conflict_key") == ckey]
-        for k in to_remove:
+        for k in [k for k, v in st.session_state.slip.items() if v.get("conflict_key") == ckey]:
             del st.session_state.slip[k]
     st.session_state.slip[lid] = leg
 
 def add_leg_replace_conflict(leg: dict):
     ckey = leg.get("conflict_key")
     if ckey:
-        to_remove = [k for k, v in st.session_state.slip.items() if v.get("conflict_key") == ckey]
-        for k in to_remove:
+        for k in [k for k, v in st.session_state.slip.items() if v.get("conflict_key") == ckey]:
             del st.session_state.slip[k]
     st.session_state.slip[leg["id"]] = leg
+
+def hide_player(pid: str, pname: str):
+    st.session_state.hidden_players[pid] = pname
+    # Strip hidden player from active Bet Slip automatically
+    for k in [k for k, v in st.session_state.slip.items() if pid in v.get("player_ids", [])]:
+        del st.session_state.slip[k]
+
+def unhide_player(pid: str):
+    st.session_state.hidden_players.pop(pid, None)
+
+def unhide_all_players():
+    st.session_state.hidden_players = {}
 
 def remove_leg(lid: str):
     st.session_state.slip.pop(lid, None)
@@ -978,43 +1668,64 @@ def load_parlay_to_slip(legs: list[dict]):
 def shift_week(new_week: int):
     st.session_state.selected_week = new_week
 
+def render_hidden_players_bar(prefix: str):
+    hidden = st.session_state.hidden_players
+    if not hidden:
+        return
+    with st.expander(f"👁️ Hidden Players ({len(hidden)}) — Excluded from Props & Auto-Parlays", expanded=False):
+        h_cols = st.columns(2)
+        for idx, (pid, pname) in enumerate(list(hidden.items())):
+            with h_cols[idx % 2]:
+                st.button(
+                    f"↩ Restore {pname}",
+                    key=f"{prefix}_unhide_{pid}",
+                    use_container_width=True,
+                    on_click=unhide_player,
+                    args=(pid,),
+                )
+        st.button(
+            "Restore All Hidden Players",
+            key=f"{prefix}_unhide_all",
+            type="secondary",
+            use_container_width=True,
+            on_click=unhide_all_players,
+        )
+
 # ---------------------------------------------------------
 # 5. LOAD CACHED WEEK BUNDLE & HEADER UI
 # ---------------------------------------------------------
-with st.spinner("Loading 2026 nflverse data & active rosters..."):
+with st.spinner("Loading 2026 nflverse data, logos & active rosters..."):
     all_weeks, default_week = get_season_weeks(SEASON)
     if "selected_week" not in st.session_state or st.session_state.selected_week not in all_weeks:
         st.session_state.selected_week = default_week
     bundle = compute_week_bundle(SEASON, st.session_state.selected_week)
 
+team_meta = bundle["team_meta"]
 games_list = bundle["games_list"]
 props_by_game = bundle["props_by_game"]
-parlays = bundle["parlays"]
+td_scorers_by_game = bundle["td_scorers_by_game"]
+td_combos_by_game = bundle["td_combos_by_game"]
+first_drive_by_game = bundle["first_drive_by_game"]
+hidden_ids = set(st.session_state.hidden_players.keys())
 
 st.markdown(
     f"""
 <div class="hero-banner">
     <div class="hero-title">🏈 GRIDIRON EDGE <span style="color:#00E676; font-size:0.85rem;">• WEEK {st.session_state.selected_week}</span></div>
-    <div class="hero-sub">nflfastR EPA Model vs. Vegas • Verified via {bundle['filter_note']}</div>
+    <div class="hero-sub">nflfastR EPA Model vs. Vegas • Verified via {html.escape(bundle['filter_note'])}</div>
 </div>
 """,
     unsafe_allow_html=True,
 )
 
-# Week Selector (Instant on_click callbacks)
+# Week Selector
 wk_idx = all_weeks.index(st.session_state.selected_week)
 wc1, wc2, wc3 = st.columns([1, 2, 1])
 with wc1:
-    st.button(
-        "◀ Prev",
-        use_container_width=True,
-        disabled=(wk_idx == 0),
-        on_click=shift_week,
-        args=(all_weeks[max(0, wk_idx - 1)],),
-    )
+    st.button("◀ Prev", use_container_width=True, disabled=(wk_idx == 0), on_click=shift_week, args=(all_weeks[max(0, wk_idx - 1)],))
 with wc2:
     st.markdown(
-        f"<div style='text-align:center; padding-top:8px; font-weight:800; color:#E2E8F0;'>2026 Week {st.session_state.selected_week}</div>",
+        f"<div style='text-align:center; padding-top:7px; font-weight:800; color:#E2E8F0;'>2026 Week {st.session_state.selected_week}</div>",
         unsafe_allow_html=True,
     )
 with wc3:
@@ -1026,15 +1737,9 @@ with wc3:
         args=(all_weeks[min(len(all_weeks) - 1, wk_idx + 1)],),
     )
 
-# Navigation Bar (Synced directly to session_state via key)
+# Main Navigation Bar
 nav_options = ["🏈 Games", "🎯 Props", "⚡ Parlays", "🎫 Bet Slip"]
-st.segmented_control(
-    "Navigate",
-    options=nav_options,
-    key="active_nav",
-    selection_mode="single",
-    label_visibility="collapsed",
-)
+st.segmented_control("Navigate", options=nav_options, key="active_nav", selection_mode="single", label_visibility="collapsed")
 active_view = st.session_state.active_nav or "🏈 Games"
 
 # Floating Active Slip Banner
@@ -1047,10 +1752,8 @@ if slip_count > 0 and active_view != "🎫 Bet Slip":
         st.markdown(
             f"""
             <div class="slip-strip">
-                <div>
-                    <span style="color:#00E676; font-weight:800;">🎫 {slip_count}-Leg Parlay Active</span><br/>
-                    <span style="color:#CBD5E1; font-size:0.80rem;">Model Hit Chance: <b>{slip_prob*100:.1f}%</b> • Fair Odds: <b>{format_odds(slip_fair)}</b></span>
-                </div>
+                <span style="color:#00E676; font-weight:800;">🎫 {slip_count}-Leg Parlay Active</span><br/>
+                <span style="color:#CBD5E1; font-size:0.79rem;">Model Hit Chance: <b>{slip_prob*100:.1f}%</b> • Fair Odds: <b>{format_odds(slip_fair)}</b></span>
             </div>
             """,
             unsafe_allow_html=True,
@@ -1059,7 +1762,7 @@ if slip_count > 0 and active_view != "🎫 Bet Slip":
         st.button("Open Slip →", type="primary", use_container_width=True, on_click=set_nav, args=("🎫 Bet Slip",))
 
 # =========================================================
-# VIEW 1: GAMES (SPREADS, TOTALS, MONEYLINES)
+# VIEW 1: GAMES (WITH TEAM LOGOS)
 # =========================================================
 if active_view == "🏈 Games":
     with st.expander("ℹ️ How to Read This (Plain English)", expanded=False):
@@ -1067,7 +1770,7 @@ if active_view == "🏈 Games":
             """
             - **Green Bar (Model %):** How often the `nflfastR` EPA model expects the favorite to win.
             - **Blue Bar (Vegas %):** What sportsbooks expect based on their current line.
-            - **Tap Any Odds Tile:** Tapping a pick lights it up green and adds it to your **Bet Slip**. Tapping the opposite side automatically swaps it so you can never bet against yourself.
+            - **Tap Any Odds Tile:** Lights up neon green and adds to your **Bet Slip**. Tapping the opposite side automatically swaps it.
             """
         )
 
@@ -1088,11 +1791,18 @@ if active_view == "🏈 Games":
             m_pct = (g["model_home_win_p"] if fav_is_home else g["model_away_win_p"]) * 100
             v_pct = (g["vegas_home_win_p"] if fav_is_home else g["vegas_away_win_p"]) * 100
 
+            away_logo = team_logo_html(g["away"], team_meta, "team-logo-md")
+            home_logo = team_logo_html(g["home"], team_meta, "team-logo-md")
+
             st.markdown(
                 f"""
                 <div class="sb-card">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                        <div class="sb-matchup">{g['away']} @ {g['home']}</div>
+                    <div class="sb-matchup-row">
+                        <div class="sb-teams-inline">
+                            {away_logo} <span>{g['away']}</span>
+                            <span style="color:#64748B; font-size:0.85rem;">@</span>
+                            {home_logo} <span>{g['home']}</span>
+                        </div>
                         {badge}
                     </div>
                     <div class="sb-score">
@@ -1113,7 +1823,7 @@ if active_view == "🏈 Games":
                         </div>
                         <div class="prob-track"><div class="prob-fill-vegas" style="width:{v_pct:.0f}%;"></div></div>
                     </div>
-                    <div style="font-size:0.79rem; color:#94A3B8; margin-top:6px;">💡 {g['reason']}</div>
+                    <div style="font-size:0.78rem; color:#94A3B8; margin-top:6px;">💡 {html.escape(g['reason'])}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -1124,227 +1834,420 @@ if active_view == "🏈 Games":
             with r1c1:
                 leg = legs["away_sp"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}{g['away_sp_label']}\n({g['away_cover_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}{g['away_sp_label']}\n({g['away_cover_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
             with r1c2:
                 leg = legs["away_ml"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}{g['away']} ML {format_odds(g['away_ml'])}\n({g['model_away_win_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}{g['away']} ML {format_odds(g['away_ml'])}\n({g['model_away_win_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
             with r1c3:
                 leg = legs["over"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}Over {g['vegas_total']:.1f}\n({g['over_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}Over {g['vegas_total']:.1f}\n({g['over_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
             r2c1, r2c2, r2c3 = st.columns(3)
             with r2c1:
                 leg = legs["home_sp"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}{g['home_sp_label']}\n({g['home_cover_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}{g['home_sp_label']}\n({g['home_cover_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
             with r2c2:
                 leg = legs["home_ml"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}{g['home']} ML {format_odds(g['home_ml'])}\n({g['model_home_win_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}{g['home']} ML {format_odds(g['home_ml'])}\n({g['model_home_win_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
             with r2c3:
                 leg = legs["under"]
                 sel = leg["id"] in st.session_state.slip
-                st.button(
-                    f"{'✓ ' if sel else ''}Under {g['vegas_total']:.1f}\n({g['under_p']*100:.0f}%)",
-                    key=f"btn_{leg['id']}",
-                    type="primary" if sel else "secondary",
-                    use_container_width=True,
-                    on_click=toggle_leg,
-                    args=(leg,),
-                )
+                st.button(f"{'✓ ' if sel else ''}Under {g['vegas_total']:.1f}\n({g['under_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
             st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
 # =========================================================
-# VIEW 2: PLAYER PROPS (ACTIVE STARTERS ONLY + INSTANT TAPS)
+# VIEW 2: PROPS (14 CATEGORIES + HEADSHOTS/JERSEYS + HIDE)
 # =========================================================
 elif active_view == "🎯 Props":
     if not games_list:
         st.info("No games available for this week.")
     else:
+        render_hidden_players_bar("props")
+
         matchup_names = [g["matchup"] for g in games_list]
         if "prop_game" not in st.session_state or st.session_state.prop_game not in matchup_names:
             st.session_state.prop_game = matchup_names[0]
 
-        st.markdown("**1. Tap a Game**")
-        sel_game = st.pills(
-            "Game",
-            options=matchup_names,
-            default=st.session_state.prop_game,
-            selection_mode="single",
-            label_visibility="collapsed",
-        )
+        top_r1, top_r2 = st.columns([2.2, 1.4])
+        with top_r1:
+            st.markdown("**1. Tap a Game**")
+        with top_r2:
+            st.segmented_control(
+                "Avatar",
+                options=["📸 Photos", "👕 Jerseys"],
+                key="avatar_style",
+                selection_mode="single",
+                label_visibility="collapsed",
+            )
+        avatar_style = st.session_state.avatar_style or "📸 Photos"
+
+        sel_game = st.pills("Game", options=matchup_names, default=st.session_state.prop_game, selection_mode="single", label_visibility="collapsed")
         if sel_game is not None:
             st.session_state.prop_game = sel_game
 
-        prop_cats = list(PROP_SPECS.keys())
-        if "prop_cat" not in st.session_state:
-            st.session_state.prop_cat = prop_cats[0]
+        if "prop_cat" not in st.session_state or st.session_state.prop_cat not in ALL_PROP_CATEGORIES:
+            st.session_state.prop_cat = ALL_PROP_CATEGORIES[0]
 
-        st.markdown("**2. Tap a Stat Category**")
-        sel_cat = st.pills(
-            "Category",
-            options=prop_cats,
-            default=st.session_state.prop_cat,
-            selection_mode="single",
-            label_visibility="collapsed",
-        )
+        st.markdown("**2. Tap a Prop Category**")
+        sel_cat = st.pills("Category", options=ALL_PROP_CATEGORIES, default=st.session_state.prop_cat, selection_mode="single", label_visibility="collapsed")
         if sel_cat is not None:
             st.session_state.prop_cat = sel_cat
 
-        prop_rows = props_by_game.get(st.session_state.prop_game, {}).get(st.session_state.prop_cat, [])
+        cur_game = st.session_state.prop_game
+        cur_cat = st.session_state.prop_cat
 
-        if not prop_rows:
-            st.info("No active qualifying starters found for this category yet.")
-        else:
-            st.caption("Only active players & starting QB1s shown. Tapping Over/Under on the same player automatically swaps sides.")
-            for pr in prop_rows[:10]:
-                adj_color = "#00E676" if pr["mult_pct"] >= 0 else "#F87171"
+        # --- SPECIAL VIEW A: ANYTIME TD & 2+ TDs ---
+        if cur_cat == "🔥 Anytime TD":
+            td_rows = [t for t in td_scorers_by_game.get(cur_game, []) if t["player_id"] not in hidden_ids]
+            if not td_rows:
+                st.info("No active TD scorers found for this game.")
+            else:
+                st.caption("Poisson TD model adjusted for opponent defense. Tap **Anytime TD** or **2+ TDs** to add to your Bet Slip, or **✕ Hide** to exclude an inactive player.")
+                for tc in td_rows[:12]:
+                    vis = player_visual_html(tc["headshot"], tc["jersey"], tc["team"], team_meta, avatar_style)
+                    tlogo = team_logo_html(tc["team"], team_meta, "team-logo-sm")
+                    adj_c = "#00E676" if tc["mult_pct"] >= 0 else "#F87171"
+
+                    hc1, hc2 = st.columns([4.4, 1.0])
+                    with hc1:
+                        st.markdown(
+                            f"""
+                            <div class="sb-card" style="padding:10px 12px; display:flex; align-items:center; gap:11px; margin-bottom:4px;">
+                                {vis}
+                                <div style="flex:1; min-width:0;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                                        <div style="font-weight:800; color:#F8FAFC; font-size:0.96rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                            {html.escape(tc['player'])}
+                                        </div>
+                                        <span style="color:{adj_c}; font-weight:700; font-size:0.75rem; white-space:nowrap;">Matchup {tc['mult_pct']:+.1f}%</span>
+                                    </div>
+                                    <div style="font-size:0.78rem; color:#94A3B8; margin-top:1px;">
+                                        {tlogo} {tc['team']} {tc['role_tag']} vs {tc['opp']} • {tc['total_tds']} TDs in {tc['games_played']} gms
+                                    </div>
+                                    <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">
+                                        Expected TDs: <b style="color:#00E676;">{tc['lam']:.2f}</b> • Fair Anytime: <b>{format_odds(prob_to_american(tc['p_atd']))}</b>
+                                    </div>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    with hc2:
+                        st.button("✕ Hide", key=f"hide_atd_{tc['player_id']}", use_container_width=True, on_click=hide_player, args=(tc["player_id"], tc["player"]))
+
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        leg = tc["atd_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Anytime TD {format_odds(tc['atd_odds'])} ({tc['p_atd']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                    with b2:
+                        leg = tc["two_td_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}2+ TDs {format_odds(tc['two_td_odds'])} ({tc['p_2td']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+
+        # --- SPECIAL VIEW B: COMBINED PLAYER TDs ---
+        elif cur_cat == "🤝 TD Combos":
+            combos = [
+                c for c in td_combos_by_game.get(cur_game, [])
+                if c["p1"]["player_id"] not in hidden_ids and c["p2"]["player_id"] not in hidden_ids
+            ]
+            if not combos:
+                st.info("Not enough active TD scorers to form player combos for this game.")
+            else:
+                st.caption("Combined Player Touchdowns: pick **Combined 2+ TDs** (either player can score both!) or **Both Score 1+ TD**.")
+                for cc in combos:
+                    p1, p2 = cc["p1"], cc["p2"]
+                    v1 = player_visual_html(p1["headshot"], p1["jersey"], p1["team"], team_meta, avatar_style)
+                    v2 = player_visual_html(p2["headshot"], p2["jersey"], p2["team"], team_meta, avatar_style)
+                    l1 = team_logo_html(p1["team"], team_meta, "team-logo-sm")
+                    l2 = team_logo_html(p2["team"], team_meta, "team-logo-sm")
+
+                    st.markdown(
+                        f"""
+                        <div class="sb-card" style="padding:11px 13px;">
+                            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                                <div style="display:flex; align-items:center; gap:8px;">
+                                    {v1}
+                                    <span style="color:#00E676; font-weight:900; font-size:1.1rem;">+</span>
+                                    {v2}
+                                </div>
+                                <span class="edge-badge-mild">{html.escape(cc['tag'])}</span>
+                            </div>
+                            <div style="font-weight:800; color:#F8FAFC; font-size:0.95rem; margin-top:7px;">
+                                {l1} {html.escape(p1['player'])} + {l2} {html.escape(p2['player'])}
+                            </div>
+                            <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">
+                                Combined Expected TDs: <b style="color:#00E676;">{cc['lam_sum']:.2f}</b>
+                                &nbsp;•&nbsp; 2+ Combined Fair: <b>{format_odds(prob_to_american(cc['p_comb_2']))}</b>
+                            </div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        leg = cc["comb_2_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Combined 2+ TDs {format_odds(cc['comb_2_odds'])} ({cc['p_comb_2']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                    with b2:
+                        leg = cc["both_1_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Both Score TD {format_odds(cc['both_1_odds'])} ({cc['p_both_1']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+
+        # --- SPECIAL VIEW C: 1ST DRIVE PROPS ---
+        elif cur_cat == "⚡ 1st Drive":
+            fd_data = first_drive_by_game.get(cur_game, {"teams": [], "recs": [], "qbs": []})
+            st.markdown("#### 🏟️ Team Opening Drive")
+            for tc in fd_data["teams"]:
+                tlogo = team_logo_html(tc["team"], team_meta, "team-logo-md")
                 st.markdown(
                     f"""
                     <div class="sb-card" style="padding:10px 12px;">
-                        <div style="display:flex; justify-content:space-between; align-items:center;">
-                            <div>
-                                <span style="font-weight:800; color:#F8FAFC; font-size:0.98rem;">{pr['player']}</span>
-                                <span style="color:#94A3B8; font-size:0.80rem;"> ({pr['team']} {pr['role_tag']} vs {pr['opp']})</span>
-                            </div>
-                            <span style="color:{adj_color}; font-weight:700; font-size:0.78rem;">Matchup {pr['mult_pct']:+.1f}%</span>
-                        </div>
-                        <div style="font-size:0.82rem; color:#CBD5E1; margin-top:4px;">
-                            Model Projection: <b style="color:#00E676;">{pr['proj']:.1f}</b>
-                            &nbsp;•&nbsp; Last 4 Avg: <b>{pr['last4_avg']:.1f}</b>
-                            &nbsp;•&nbsp; Est. Line: <b>{pr['est_line']}</b>
+                        <div class="sb-teams-inline">{tlogo} <span>{tc['team']} Opening Drive (vs {tc['opp']})</span></div>
+                        <div style="font-size:0.80rem; color:#CBD5E1; margin-top:4px;">
+                            2026 Score Rate: <b>{tc['off_sc']*100:.0f}%</b> vs {tc['opp']} Allowed <b>{tc['def_sc']*100:.0f}%</b>
+                            &nbsp;•&nbsp; Model Score: <b style="color:#00E676;">{tc['p_score']*100:.0f}%</b> • TD: <b style="color:#38BDF8;">{tc['p_td']*100:.0f}%</b>
                         </div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
-
-                pc1, pc2 = st.columns(2)
-                with pc1:
-                    leg = pr["over_leg"]
+                c1, c2, c3 = st.columns(3)
+                with c1:
+                    leg = tc["score_yes"]
                     sel = leg["id"] in st.session_state.slip
-                    st.button(
-                        f"{'✓ ' if sel else ''}Over {pr['est_line']} ({pr['p_over']*100:.0f}%)",
-                        key=f"btn_{leg['id']}",
-                        type="primary" if sel else "secondary",
-                        use_container_width=True,
-                        on_click=toggle_leg,
-                        args=(leg,),
-                    )
-                with pc2:
-                    leg = pr["under_leg"]
+                    st.button(f"{'✓ ' if sel else ''}Score YES\n{format_odds(leg['book_odds'])} ({tc['p_score']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                with c2:
+                    leg = tc["score_no"]
                     sel = leg["id"] in st.session_state.slip
-                    st.button(
-                        f"{'✓ ' if sel else ''}Under {pr['est_line']} ({pr['p_under']*100:.0f}%)",
-                        key=f"btn_{leg['id']}",
-                        type="primary" if sel else "secondary",
-                        use_container_width=True,
-                        on_click=toggle_leg,
-                        args=(leg,),
-                    )
+                    st.button(f"{'✓ ' if sel else ''}Score NO\n{format_odds(leg['book_odds'])} ({(1-tc['p_score'])*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                with c3:
+                    leg = tc["td_yes"]
+                    sel = leg["id"] in st.session_state.slip
+                    st.button(f"{'✓ ' if sel else ''}1st Drive TD\n{format_odds(leg['book_odds'])} ({tc['p_td']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
-            st.divider()
-            st.markdown("#### 🔍 Check a Specific FanDuel / DraftKings Prop Line")
-            p_names = [p["player"] for p in prop_rows[:8]]
-            if "chk_player" not in st.session_state or st.session_state.chk_player not in p_names:
-                st.session_state.chk_player = p_names[0]
-            picked_p = st.pills(
-                "Pick Player",
-                options=p_names,
-                default=st.session_state.chk_player,
-                selection_mode="single",
-                label_visibility="collapsed",
-            )
-            if picked_p is not None:
-                st.session_state.chk_player = picked_p
+            qbs_fd = [q for q in fd_data["qbs"] if q["player_id"] not in hidden_ids]
+            if qbs_fd:
+                st.markdown("#### 🎯 QB 1st Drive Passing Yards")
+                for qc in qbs_fd:
+                    vis = player_visual_html(qc["headshot"], qc["jersey"], qc["team"], team_meta, avatar_style)
+                    tlogo = team_logo_html(qc["team"], team_meta, "team-logo-sm")
+                    hc1, hc2 = st.columns([4.4, 1.0])
+                    with hc1:
+                        st.markdown(
+                            f"""
+                            <div class="sb-card" style="padding:10px 12px; display:flex; align-items:center; gap:11px; margin-bottom:4px;">
+                                {vis}
+                                <div style="flex:1;">
+                                    <div style="font-weight:800; color:#F8FAFC; font-size:0.95rem;">{html.escape(qc['player'])}</div>
+                                    <div style="font-size:0.78rem; color:#94A3B8;">{tlogo} {qc['team']} QB1 vs {qc['opp']}</div>
+                                    <div style="font-size:0.80rem; color:#CBD5E1; margin-top:2px;">
+                                        1st Drive Proj: <b style="color:#00E676;">{qc['proj_fd_y']:.1f} yds</b> • 2026 Avg: <b>{qc['avg_fd_y']:.1f}</b>
+                                    </div>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    with hc2:
+                        st.button("✕ Hide", key=f"hide_fdqb_{qc['player_id']}", use_container_width=True, on_click=hide_player, args=(qc["player_id"], qc["player"]))
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        leg = qc["ov_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Over {qc['line_fd_y']} ({qc['p_ov']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                    with b2:
+                        leg = qc["un_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Under {qc['line_fd_y']} ({qc['p_un']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
-            pr_sel = next(p for p in prop_rows if p["player"] == st.session_state.chk_player)
-            custom_line = st.number_input(
-                f"Enter FanDuel/DraftKings line for {pr_sel['player']} ({st.session_state.prop_cat})",
-                min_value=0.5,
-                value=float(pr_sel["est_line"]),
-                step=0.5,
-            )
-            z_c = (pr_sel["proj"] - custom_line) / pr_sel["std"]
-            p_over_c = float(np.clip(norm_cdf(z_c), 0.08, 0.92))
-            p_under_c = 1.0 - p_over_c
-            best_side = "OVER" if p_over_c >= p_under_c else "UNDER"
-            best_prob = max(p_over_c, p_under_c)
-            hit_cnt = sum(v > custom_line for v in pr_sel["history"])
-            tot_g = len(pr_sel["history"])
+            recs_fd = [r for r in fd_data["recs"] if r["player_id"] not in hidden_ids]
+            if recs_fd:
+                st.markdown("#### 🙌 Player 1st Drive 1+ Reception")
+                for rc in recs_fd:
+                    vis = player_visual_html(rc["headshot"], rc["jersey"], rc["team"], team_meta, avatar_style)
+                    tlogo = team_logo_html(rc["team"], team_meta, "team-logo-sm")
+                    hc1, hc2 = st.columns([4.4, 1.0])
+                    with hc1:
+                        st.markdown(
+                            f"""
+                            <div class="sb-card" style="padding:10px 12px; display:flex; align-items:center; gap:11px; margin-bottom:4px;">
+                                {vis}
+                                <div style="flex:1;">
+                                    <div style="font-weight:800; color:#F8FAFC; font-size:0.95rem;">{html.escape(rc['player'])}</div>
+                                    <div style="font-size:0.78rem; color:#94A3B8;">{tlogo} {rc['team']} {rc['role_tag']} vs {rc['opp']}</div>
+                                    <div style="font-size:0.80rem; color:#CBD5E1; margin-top:2px;">
+                                        2026 1st-Drive Catch: <b>{rc['fd_hits']}/{rc['n_g']} gms</b> • Model: <b style="color:#00E676;">{rc['p_yes']*100:.0f}%</b>
+                                    </div>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    with hc2:
+                        st.button("✕ Hide", key=f"hide_fdrec_{rc['player_id']}", use_container_width=True, on_click=hide_player, args=(rc["player_id"], rc["player"]))
+                    b1, b2 = st.columns(2)
+                    with b1:
+                        leg = rc["yes_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}1+ Catch {format_odds(rc['yes_odds'])} ({rc['p_yes']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                    with b2:
+                        leg = rc["no_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}0 Catches {format_odds(rc['no_odds'])} ({(1-rc['p_yes'])*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
-            cc1, cc2, cc3 = st.columns(3)
-            cc1.metric("Model Projection", f"{pr_sel['proj']:.1f}")
-            cc2.metric("Best Lean", f"{best_side} ({best_prob*100:.0f}%)")
-            cc3.metric("2026 Over Rate", f"{hit_cnt}/{tot_g}", f"{(hit_cnt/tot_g)*100:.0f}%")
+        # --- STANDARD STAT PROPS ---
+        else:
+            prop_rows = [
+                p for p in props_by_game.get(cur_game, {}).get(cur_cat, [])
+                if p["player_id"] not in hidden_ids
+            ]
+            if not prop_rows:
+                st.info("No active qualifying starters found for this category.")
+            else:
+                st.caption("Tap **Over** or **Under** to light up your pick (auto-swaps opposite side). Tap **✕ Hide** to exclude any player across the whole app.")
+                for pr in prop_rows[:12]:
+                    vis = player_visual_html(pr["headshot"], pr["jersey"], pr["team"], team_meta, avatar_style)
+                    tlogo = team_logo_html(pr["team"], team_meta, "team-logo-sm")
+                    adj_c = "#00E676" if pr["mult_pct"] >= 0 else "#F87171"
 
-            custom_leg = {
-                "id": f"custom_prop_{pr_sel['player_id']}_{st.session_state.prop_cat}_{custom_line}_{best_side}",
-                "conflict_key": pr_sel["conflict_key"],
-                "game": st.session_state.prop_game,
-                "type_group": "prop",
-                "market": st.session_state.prop_cat,
-                "label": f"{pr_sel['player']} {best_side.title()} {custom_line} {st.session_state.prop_cat}",
-                "model_prob": best_prob,
-                "book_odds": -115,
-                "detail": f"Model projects {pr_sel['proj']:.1f} ({best_prob*100:.0f}%)",
-            }
-            st.button(
-                f"➕ Add {custom_leg['label']} to Bet Slip",
-                type="primary",
-                use_container_width=True,
-                on_click=add_leg_replace_conflict,
-                args=(custom_leg,),
-            )
+                    hc1, hc2 = st.columns([4.4, 1.0])
+                    with hc1:
+                        st.markdown(
+                            f"""
+                            <div class="sb-card" style="padding:10px 12px; display:flex; align-items:center; gap:11px; margin-bottom:4px;">
+                                {vis}
+                                <div style="flex:1; min-width:0;">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+                                        <div style="font-weight:800; color:#F8FAFC; font-size:0.96rem; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                                            {html.escape(pr['player'])}
+                                        </div>
+                                        <span style="color:{adj_c}; font-weight:700; font-size:0.75rem; white-space:nowrap;">Matchup {pr['mult_pct']:+.1f}%</span>
+                                    </div>
+                                    <div style="font-size:0.78rem; color:#94A3B8; margin-top:1px;">
+                                        {tlogo} {pr['team']} {pr['role_tag']} vs {pr['opp']}
+                                    </div>
+                                    <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">
+                                        Model Proj: <b style="color:#00E676;">{pr['proj']:.1f}</b>
+                                        &nbsp;•&nbsp; L4 Avg: <b>{pr['last4_avg']:.1f}</b>
+                                        &nbsp;•&nbsp; Est: <b>{pr['est_line']}</b>
+                                    </div>
+                                </div>
+                            </div>
+                            """,
+                            unsafe_allow_html=True,
+                        )
+                    with hc2:
+                        st.button("✕ Hide", key=f"hide_{cur_cat}_{pr['player_id']}", use_container_width=True, on_click=hide_player, args=(pr["player_id"], pr["player"]))
+
+                    pc1, pc2 = st.columns(2)
+                    with pc1:
+                        leg = pr["over_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Over {pr['est_line']} {format_odds(pr['over_odds'])} ({pr['p_over']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                    with pc2:
+                        leg = pr["under_leg"]
+                        sel = leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Under {pr['est_line']} {format_odds(pr['under_odds'])} ({pr['p_under']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+
+                # Custom FanDuel/DraftKings Line Checker
+                st.divider()
+                st.markdown("#### 🔍 Check a Specific FanDuel / DraftKings Prop Line")
+                p_names = [p["player"] for p in prop_rows[:8]]
+                if "chk_player" not in st.session_state or st.session_state.chk_player not in p_names:
+                    st.session_state.chk_player = p_names[0]
+                picked_p = st.pills("Pick Player", options=p_names, default=st.session_state.chk_player, selection_mode="single", label_visibility="collapsed")
+                if picked_p is not None:
+                    st.session_state.chk_player = picked_p
+
+                pr_sel = next(p for p in prop_rows if p["player"] == st.session_state.chk_player)
+                custom_line = st.number_input(
+                    f"Enter FanDuel/DraftKings line for {pr_sel['player']} ({cur_cat})",
+                    min_value=0.5,
+                    value=float(pr_sel["est_line"]),
+                    step=0.5,
+                )
+                if pr_sel["dist_type"] == "poisson_15" and abs(custom_line - 1.5) < 0.1:
+                    p_over_c = float(np.clip(poisson_ge_2(pr_sel["proj"]), 0.08, 0.92))
+                elif pr_sel["dist_type"] == "poisson_05" and abs(custom_line - 0.5) < 0.1:
+                    p_over_c = float(np.clip(poisson_ge_1(pr_sel["proj"]), 0.08, 0.92))
+                else:
+                    p_over_c = float(np.clip(norm_cdf((pr_sel["proj"] - custom_line) / pr_sel["std"]), 0.08, 0.92))
+                p_under_c = 1.0 - p_over_c
+                best_side = "OVER" if p_over_c >= p_under_c else "UNDER"
+                best_prob = max(p_over_c, p_under_c)
+                hit_cnt = sum(v > custom_line for v in pr_sel["history"])
+                tot_g = len(pr_sel["history"])
+
+                cc1, cc2, cc3 = st.columns(3)
+                cc1.metric("Model Projection", f"{pr_sel['proj']:.1f}")
+                cc2.metric("Best Lean", f"{best_side} ({best_prob*100:.0f}%)")
+                cc3.metric("2026 Over Rate", f"{hit_cnt}/{tot_g}", f"{(hit_cnt/tot_g)*100:.0f}%")
+
+                custom_leg = {
+                    "id": f"custom_prop_{pr_sel['player_id']}_{cur_cat}_{custom_line}_{best_side}",
+                    "conflict_key": pr_sel["conflict_key"],
+                    "game": cur_game,
+                    "team": pr_sel["team"],
+                    "player_ids": [pr_sel["player_id"]],
+                    "type_group": "prop",
+                    "market": cur_cat,
+                    "label": f"{pr_sel['player']} {best_side.title()} {custom_line} {cur_cat}",
+                    "model_prob": best_prob,
+                    "book_odds": -115,
+                    "detail": f"Model projects {pr_sel['proj']:.1f} ({best_prob*100:.0f}%)",
+                }
+                st.button(
+                    f"➕ Add {custom_leg['label']} to Bet Slip",
+                    type="primary",
+                    use_container_width=True,
+                    on_click=add_leg_replace_conflict,
+                    args=(custom_leg,),
+                )
 
 # =========================================================
-# VIEW 3: 3 AUTO-GENERATED PARLAYS (ACTIVE PLAYERS ONLY)
+# VIEW 3: 3 AUTO-GENERATED PARLAYS (LIVE-FILTERED)
 # =========================================================
 elif active_view == "⚡ Parlays":
     st.markdown("### ⚡ Auto-Generated Week Parlays")
-    st.caption(f"Built exclusively from active rosters & verified starters ({bundle['filter_note']}). Tap any card to load it into your Bet Slip.")
+    st.caption("Automatically blends Games, Player Props, Anytime TDs, TD Combos & 1st Drive edges — excluding any players you hide.")
+
+    render_hidden_players_bar("parlays")
+
+    st.markdown("**Market Mix**")
+    sel_mix = st.pills(
+        "Parlay Mix",
+        options=["All Markets", "Props, TDs & 1st Drive", "Games Only"],
+        default=st.session_state.parlay_mix,
+        selection_mode="single",
+        label_visibility="collapsed",
+    )
+    if sel_mix is not None:
+        st.session_state.parlay_mix = sel_mix
+
+    # Filter candidate legs dynamically (<1ms) to respect Hidden Players & Market Mix
+    filtered_pool = [
+        l for l in bundle["candidate_legs"]
+        if not any(pid in hidden_ids for pid in l.get("player_ids", []))
+    ]
+    if st.session_state.parlay_mix == "Games Only":
+        filtered_pool = [l for l in filtered_pool if l["type_group"] == "game"]
+    elif st.session_state.parlay_mix == "Props, TDs & 1st Drive":
+        filtered_pool = [l for l in filtered_pool if l["type_group"] != "game"]
+
+    juiced_map = {"6 Legs": 6, "8 Legs": 8, "10 Legs": 10, "MAX SLATE": 16}
+    p_cons = build_parlay(filtered_pool, 2.00, 4.00, "conservative")
+    p_mid = build_parlay(filtered_pool, 4.01, 11.00, "balanced")
+    p_juice = build_parlay(filtered_pool, 11.01, 99999.0, "juiced", target_legs=juiced_map[st.session_state.juiced_size])
 
     def render_parlay_card(title: str, subtitle: str, accent: str, legs: list[dict], btn_key: str):
         if not legs:
-            st.warning(f"Not enough qualifying active legs to build {title} this week.")
+            st.warning(f"Not enough qualifying legs to build {title} with the current filter.")
             return
         comb_prob = float(np.prod([l["model_prob"] for l in legs]))
         comb_dec = float(np.prod([american_to_decimal(l["book_odds"]) for l in legs]))
@@ -1355,11 +2258,14 @@ elif active_view == "⚡ Parlays":
 
         leg_html = ""
         for l in legs:
+            tlogo = team_logo_html(l.get("team", ""), team_meta, "team-logo-sm")
             leg_html += (
-                f"<div style='padding:6px 0; border-bottom:1px solid #1E293B; display:flex; justify-content:space-between; gap:8px;'>"
-                f"<div><b style='color:#F8FAFC;'>{l['label']}</b><br/><span style='font-size:0.76rem; color:#94A3B8;'>{l['game']} • {l['detail']}</span></div>"
+                f"<div style='padding:6px 0; border-bottom:1px solid #1E293B; display:flex; justify-content:space-between; align-items:center; gap:8px;'>"
+                f"<div style='display:flex; align-items:center; gap:8px;'>{tlogo}"
+                f"<div><b style='color:#F8FAFC; font-size:0.88rem;'>{html.escape(l['label'])}</b><br/>"
+                f"<span style='font-size:0.74rem; color:#94A3B8;'>{html.escape(l['game'])} • {html.escape(l['market'])} • {html.escape(l['detail'])}</span></div></div>"
                 f"<div style='text-align:right; white-space:nowrap;'><span style='color:{accent}; font-weight:800;'>{format_odds(l['book_odds'])}</span><br/>"
-                f"<span style='font-size:0.74rem; color:#CBD5E1;'>{l['model_prob']*100:.0f}%</span></div></div>"
+                f"<span style='font-size:0.73rem; color:#CBD5E1;'>{l['model_prob']*100:.0f}%</span></div></div>"
             )
 
         st.markdown(
@@ -1367,15 +2273,15 @@ elif active_view == "⚡ Parlays":
             <div class="sb-card" style="border-left: 5px solid {accent};">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap;">
                     <div>
-                        <div style="font-size:1.08rem; font-weight:800; color:#FFFFFF;">{title}</div>
-                        <div style="font-size:0.78rem; color:#94A3B8;">{subtitle} • {len(legs)} Legs</div>
+                        <div style="font-size:1.06rem; font-weight:800; color:#FFFFFF;">{title}</div>
+                        <div style="font-size:0.77rem; color:#94A3B8;">{subtitle} • {len(legs)} Legs</div>
                     </div>
                     <div style="text-align:right;">
                         <div style="font-size:1.25rem; font-weight:900; color:{accent};">{format_odds(est_book_odds)}</div>
                         <div style="font-size:0.74rem; color:#CBD5E1;">$10 wins <b>${payout_10:,.2f}</b></div>
                     </div>
                 </div>
-                <div style="display:flex; gap:12px; margin:10px 0 8px 0; background:#0F1722; padding:8px 10px; border-radius:10px; font-size:0.80rem;">
+                <div style="display:flex; gap:12px; margin:10px 0 8px 0; background:#0F1722; padding:8px 10px; border-radius:10px; font-size:0.79rem; flex-wrap:wrap;">
                     <div>Model Fair Odds: <b style="color:#00E676;">{format_odds(model_fair_odds)}</b></div>
                     <div>Model Hit %: <b style="color:#00E676;">{comb_prob*100:.1f}%</b></div>
                     <div>Book Implied: <b style="color:#38BDF8;">{book_imp_prob:.1f}%</b></div>
@@ -1395,42 +2301,18 @@ elif active_view == "⚡ Parlays":
         )
         st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
-    render_parlay_card(
-        "🛡️ Conservative Parlay",
-        "Target: +100 to +300 • Safest high-probability legs",
-        "#00E676",
-        parlays["conservative"],
-        "load_cons",
-    )
-    render_parlay_card(
-        "⚖️ Middle Ground Parlay",
-        "Target: +301 to +1,000 • Balanced value & upside",
-        "#38BDF8",
-        parlays["balanced"],
-        "load_mid",
-    )
+    render_parlay_card("🛡️ Conservative Parlay", "Target: +100 to +300 • Safest high-probability legs", "#00E676", p_cons, "load_cons")
+    render_parlay_card("⚖️ Middle Ground Parlay", "Target: +301 to +1,000 • Balanced value & upside", "#38BDF8", p_mid, "load_mid")
 
     st.markdown("**🚀 Juiced Longshot Size**")
-    sel_js = st.pills(
-        "Juiced Legs",
-        options=["6 Legs", "8 Legs", "10 Legs", "MAX SLATE"],
-        default=st.session_state.juiced_size,
-        selection_mode="single",
-        label_visibility="collapsed",
-    )
+    sel_js = st.pills("Juiced Legs", options=["6 Legs", "8 Legs", "10 Legs", "MAX SLATE"], default=st.session_state.juiced_size, selection_mode="single", label_visibility="collapsed")
     if sel_js is not None:
         st.session_state.juiced_size = sel_js
 
-    render_parlay_card(
-        "🚀 Juiced Longshot Parlay",
-        "Target: +1,000+ • Max-upside positive-edge lotto",
-        "#F59E0B",
-        parlays["juiced"][st.session_state.juiced_size],
-        "load_juice",
-    )
+    render_parlay_card("🚀 Juiced Longshot Parlay", "Target: +1,000+ • Max-upside positive-edge lotto", "#F59E0B", p_juice, "load_juice")
 
 # =========================================================
-# VIEW 4: BET SLIP & FANDUEL / DRAFTKINGS ODDS COMPARATOR
+# VIEW 4: BET SLIP & FANDUEL / DRAFTKINGS COMPARATOR
 # =========================================================
 elif active_view == "🎫 Bet Slip":
     st.markdown("### 🎫 Your Parlay Bet Slip")
@@ -1443,7 +2325,7 @@ elif active_view == "🎫 Bet Slip":
                 <div style="font-size:1.8rem;">🎫</div>
                 <div style="font-weight:800; font-size:1.05rem; margin-top:6px;">Your Bet Slip is Empty</div>
                 <div style="color:#94A3B8; font-size:0.85rem; margin-top:4px;">
-                    Tap any Spread, Moneyline, Total, or Player Prop—or load one of the 3 Auto-Parlays—to compare against FanDuel and DraftKings.
+                    Tap any Spread, Moneyline, Total, Player Prop, TD, or 1st Drive pick—or load one of the 3 Auto-Parlays—to compare against FanDuel and DraftKings.
                 </div>
             </div>
             """,
@@ -1456,13 +2338,17 @@ elif active_view == "🎫 Bet Slip":
             st.button("⚡ View 3 Auto-Parlays", type="secondary", use_container_width=True, on_click=set_nav, args=("⚡ Parlays",))
     else:
         for leg in slip_legs:
+            tlogo = team_logo_html(leg.get("team", ""), team_meta, "team-logo-sm")
             lc1, lc2 = st.columns([4.5, 1])
             with lc1:
                 st.markdown(
                     f"""
-                    <div class="sb-card" style="padding:9px 12px; margin-bottom:4px;">
-                        <div style="font-weight:800; color:#F8FAFC;">{leg['label']}</div>
-                        <div style="font-size:0.78rem; color:#94A3B8;">{leg['game']} • {leg['detail']} • Model: <b style="color:#00E676;">{leg['model_prob']*100:.0f}%</b></div>
+                    <div class="sb-card" style="padding:9px 12px; margin-bottom:4px; display:flex; align-items:center; gap:9px;">
+                        {tlogo}
+                        <div>
+                            <div style="font-weight:800; color:#F8FAFC; font-size:0.92rem;">{html.escape(leg['label'])}</div>
+                            <div style="font-size:0.76rem; color:#94A3B8;">{html.escape(leg['game'])} • {html.escape(leg['detail'])} • Model: <b style="color:#00E676;">{leg['model_prob']*100:.0f}%</b></div>
+                        </div>
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -1484,18 +2370,13 @@ elif active_view == "🎫 Bet Slip":
         m2.metric("Model Hit %", f"{comb_prob*100:.1f}%")
         m3.metric("Model Fair Odds", format_odds(model_fair_odds))
         st.caption(
-            f"Plain English: Based on `nflfastR` EPA, this parlay should hit about **{comb_prob*100:.1f}%** of the time. "
-            f"Any sportsbook offering **better than {format_odds(model_fair_odds)}** is giving you a positive mathematical edge (+EV)."
+            f"Plain English: Based on `nflfastR` EPA & Poisson math, this parlay should hit about **{comb_prob*100:.1f}%** of the time. "
+            f"Any sportsbook paying **better than {format_odds(model_fair_odds)}** is giving you a positive mathematical edge (+EV)."
         )
 
         st.divider()
         st.markdown("#### 🆚 Compare Against FanDuel & DraftKings")
-        stake_choice = st.pills(
-            "Bet Amount",
-            options=["$5", "$10", "$25", "$50", "$100"],
-            default="$10",
-            selection_mode="single",
-        )
+        stake_choice = st.pills("Bet Amount", options=["$5", "$10", "$25", "$50", "$100"], default="$10", selection_mode="single")
         stake = float(stake_choice.replace("$", "")) if stake_choice else 10.0
 
         oc1, oc2 = st.columns(2)
