@@ -278,6 +278,14 @@ def safe_load_df(
 # =========================================================
 # 3. LIVE WEATHER ENGINE (OPEN-METEO FREE FORECAST)
 # =========================================================
+import re
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timezone
+
+_NWS_POINTS_CACHE: dict[tuple[float, float], str] = {}
+_WX_TTL_CACHE: dict[tuple, tuple[float, dict]] = {}
+
 def interpret_weather_impact(
     is_enclosed: bool,
     temp_f,
@@ -298,50 +306,63 @@ def interpret_weather_impact(
             "run_spread_weight": 0.0, "source": "Dome",
         }
 
-    t = float(temp_f) if temp_f is not None and not pd.isna(temp_f) else 58.0
+    missing_both = (temp_f is None or pd.isna(temp_f)) and (wind_mph is None or pd.isna(wind_mph))
+    if missing_both:
+        return {
+            "is_enclosed": False, "is_bad": False, "icon": "⏳",
+            "label": "Outdoor • Live Forecast Pending",
+            "temp": 58.0, "wind": 6.0, "precip_prob": 0.0,
+            "total_adj": 0.0, "pass_mult": 1.0, "rush_mult": 1.0,
+            "run_spread_weight": 0.0, "source": "Pending",
+        }
+
+    t = float(temp_f) if temp_f is not None and not pd.isna(temp_f) else 55.0
     w = float(wind_mph) if wind_mph is not None and not pd.isna(wind_mph) else 6.0
     pp = float(precip_prob or 0.0)
     pm = float(precip_mm or 0.0)
     sc = float(snow_cm or 0.0)
 
-    is_snow = (sc > 0.05) or (wcode in (71, 73, 75, 77, 85, 86)) or (t <= 33.0 and (pp >= 45 or pm > 0.1))
+    is_snow = (sc > 0.05) or (wcode in (71, 73, 75, 77, 85, 86)) or (t <= 33.0 and (pp >= 40 or pm > 0.1))
     is_storm = wcode in (95, 96, 99)
-    is_rain = (not is_snow) and (pm >= 0.15 or pp >= 45.0 or wcode in (51, 53, 55, 61, 63, 65, 80, 81, 82))
+    is_rain = (not is_snow) and (pm >= 0.15 or pp >= 40.0 or wcode in (51, 53, 55, 61, 63, 65, 80, 81, 82))
 
     raw_tot = 0.0
     raw_pass_drop = 0.0
     raw_rush_boost = 0.0
 
-    if w > 12.0:
-        excess = w - 12.0
-        raw_tot -= min(5.5, 0.22 * excess)
-        raw_pass_drop += min(0.18, 0.013 * excess)
+    # Wind impact (starts at 10 mph, ramps smoothly)
+    if w > 10.0:
+        excess = w - 10.0
+        raw_tot -= min(5.8, 0.22 * excess)
+        raw_pass_drop += min(0.18, 0.012 * excess)
         raw_rush_boost += min(0.08, 0.005 * excess)
 
+    # Precipitation impact (Storm / Snow / Rain)
     if is_storm:
         raw_tot -= 3.8
         raw_pass_drop += 0.11
         raw_rush_boost += 0.06
     elif is_snow:
-        sev = 1.0 if (sc >= 0.5 or pp >= 65) else 0.7
+        sev = 1.0 if (sc >= 0.5 or pp >= 60) else 0.7
         raw_tot -= 3.6 * sev
         raw_pass_drop += 0.12 * sev
         raw_rush_boost += 0.07 * sev
     elif is_rain:
-        sev = 1.0 if (pm >= 1.5 or pp >= 70) else 0.65
+        sev = 1.0 if (pm >= 1.5 or pp >= 65) else 0.65
         raw_tot -= 2.6 * sev
         raw_pass_drop += 0.09 * sev
         raw_rush_boost += 0.05 * sev
 
-    if t < 32.0:
-        cold_gap = 32.0 - t
-        raw_tot -= min(2.2, 0.08 * cold_gap)
-        raw_pass_drop += min(0.05, 0.002 * cold_gap)
+    # Cold-air impact (starts gently below 42F, steeper below freezing)
+    if t < 42.0:
+        cold_gap = 42.0 - t
+        raw_tot -= min(3.0, 0.06 * cold_gap + (0.04 * max(0.0, 32.0 - t)))
+        raw_pass_drop += min(0.06, 0.0018 * cold_gap)
 
     total_adj = max(raw_tot * weather_scale, -9.5)
     pass_mult = float(np.clip(1.0 - raw_pass_drop * weather_scale, 0.74, 1.0))
     rush_mult = float(np.clip(1.0 + raw_rush_boost * weather_scale, 1.0, 1.14))
-    run_spread_weight = min(1.8, abs(total_adj) * 0.28) if total_adj <= -1.2 else 0.0
+    run_spread_weight = min(1.8, abs(total_adj) * 0.28) if total_adj <= -0.8 else 0.0
 
     if is_storm:
         icon, cond = "⛈️", f"Storm ({pp:.0f}%)"
@@ -349,16 +370,16 @@ def interpret_weather_impact(
         icon, cond = "❄️", f"Snow ({pp:.0f}%)"
     elif is_rain:
         icon, cond = "🌧️", f"Rain ({pp:.0f}%)"
-    elif w >= 16:
+    elif w >= 14:
         icon, cond = "💨", "Windy"
-    elif t <= 32:
-        icon, cond = "🥶", "Freezing"
+    elif t <= 36:
+        icon, cond = "🥶", "Cold"
     elif wcode in (2, 3):
         icon, cond = "⛅", "Cloudy"
     else:
         icon, cond = "☀️", "Clear"
 
-    is_bad = total_adj <= -1.0
+    is_bad = total_adj <= -0.8
     impact_str = f" • Colten Wx: {total_adj:+.1f} pts" if is_bad else ""
     label = f"{cond} • {t:.0f}°F • {w:.0f} mph{impact_str}"
 
@@ -369,30 +390,128 @@ def interpret_weather_impact(
         "run_spread_weight": run_spread_weight, "source": source,
     }
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
-    """Single batched Open-Meteo call for all outdoor games in the week."""
-    if not outdoor_queries:
+
+def _kickoff_utc(gday: str, gtime: str) -> datetime:
+    try:
+        parts = str(gtime or "13:00").split(":")
+        hr = int(parts[0])
+        mn = int(parts[1]) if len(parts) > 1 else 0
+    except Exception:
+        hr, mn = 13, 0
+    naive = datetime.strptime(f"{gday[:10]} {hr:02d}:{mn:02d}", "%Y-%m-%d %H:%M")
+    try:
+        from zoneinfo import ZoneInfo
+        return naive.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
+    except Exception:
+        # Fallback: standard EST (-5h)
+        return naive.replace(tzinfo=timezone(timedelta(hours=-5))).astimezone(timezone.utc)
+
+
+def _fetch_nws_one(q: tuple) -> tuple[str, dict | None]:
+    """Fetches official NOAA/NWS hourly kickoff forecast for a single U.S. stadium."""
+    m_key, lat, lon, gday, gtime = q
+    headers = {
+        "User-Agent": "(TheColtenModelNFL, coltenmodel@local.app)",
+        "Accept": "application/geo+json",
+    }
+    pt_key = (round(float(lat), 4), round(float(lon), 4))
+    try:
+        hourly_url = _NWS_POINTS_CACHE.get(pt_key)
+        if not hourly_url:
+            pt_url = f"https://api.weather.gov/points/{pt_key[0]},{pt_key[1]}"
+            req = urllib.request.Request(pt_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                pt_data = json.loads(resp.read().decode("utf-8"))
+            hourly_url = pt_data.get("properties", {}).get("forecastHourly", "")
+            if not hourly_url:
+                return m_key, None
+            _NWS_POINTS_CACHE[pt_key] = hourly_url
+
+        req2 = urllib.request.Request(hourly_url, headers=headers)
+        with urllib.request.urlopen(req2, timeout=5.5) as resp2:
+            fc_data = json.loads(resp2.read().decode("utf-8"))
+        periods = fc_data.get("properties", {}).get("periods", [])
+        if not periods:
+            return m_key, None
+
+        ko_utc = _kickoff_utc(gday, gtime)
+        ko_end = ko_utc + timedelta(hours=3)
+        matched = []
+        for p in periods:
+            st_s = p.get("startTime", "")
+            if not st_s:
+                continue
+            p_dt = datetime.fromisoformat(st_s.replace("Z", "+00:00")).astimezone(timezone.utc)
+            if (ko_utc - timedelta(minutes=45)) <= p_dt <= ko_end:
+                matched.append(p)
+
+        if not matched:
+            return m_key, None
+
+        temps, winds, pprobs, texts = [], [], [], []
+        for p in matched[:3]:
+            if p.get("temperature") is not None:
+                temps.append(float(p["temperature"]))
+            nums = [float(n) for n in re.findall(r"\d+", str(p.get("windSpeed", "")))]
+            if nums:
+                winds.append(max(nums))
+            pop_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
+            pprobs.append(float(pop_val) if pop_val is not None else 0.0)
+            texts.append(str(p.get("shortForecast", "")).lower())
+
+        joined = " ".join(texts)
+        max_pp = max(pprobs) if pprobs else 0.0
+        precip_mm, snow_cm, wcode = 0.0, 0.0, 0
+
+        if "thunder" in joined or "storm" in joined:
+            wcode = 95
+            precip_mm = 2.0 if max_pp >= 40 else 0.5
+        elif "snow" in joined or "sleet" in joined or "blizzard" in joined or "flurr" in joined:
+            wcode = 73
+            snow_cm = 1.0 if max_pp >= 40 else 0.2
+        elif "rain" in joined or "shower" in joined or "drizzle" in joined:
+            wcode = 61
+            precip_mm = 1.8 if max_pp >= 50 else 0.4
+        elif "cloud" in joined or "overcast" in joined:
+            wcode = 3
+
+        return m_key, {
+            "temp": float(np.mean(temps)) if temps else 55.0,
+            "wind": float(max(winds)) if winds else 6.0,
+            "precip_prob": max_pp,
+            "precip_mm": precip_mm,
+            "snow_cm": snow_cm,
+            "wcode": wcode,
+        }
+    except Exception:
+        return m_key, None
+
+
+def _fetch_open_meteo_fallback(queries: list[tuple]) -> dict:
+    """Backup forecast via Open-Meteo (with matched timezone list & tight date range)."""
+    if not queries:
         return {}
-    lats = ",".join(f"{q[1]:.4f}" for q in outdoor_queries)
-    lons = ",".join(f"{q[2]:.4f}" for q in outdoor_queries)
+    lats = ",".join(f"{q[1]:.4f}" for q in queries)
+    lons = ",".join(f"{q[2]:.4f}" for q in queries)
+    tzs = ",".join(["America%2FNew_York"] * len(queries))
+    dates = sorted(q[3][:10] for q in queries)
     url = (
         f"https://api.open-meteo.com/v1/forecast?"
         f"latitude={lats}&longitude={lons}"
         f"&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,wind_speed_10m,weather_code"
         f"&temperature_unit=fahrenheit&wind_speed_unit=mph"
-        f"&timezone=America%2FNew_York&forecast_days=16"
+        f"&timezone={tzs}&start_date={dates[0]}&end_date={dates[-1]}"
     )
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "ColtenNFLModel/2.0"})
-        with urllib.request.urlopen(req, timeout=4.5) as resp:
+        req = urllib.request.Request(url, headers={"User-Agent": "ColtenNFLModel/2.1"})
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
     except Exception:
         return {}
 
     entries = raw if isinstance(raw, list) else [raw]
     out = {}
-    for idx, q in enumerate(outdoor_queries):
+    for idx, q in enumerate(queries):
         if idx >= len(entries):
             break
         m_key, _, _, gday, gtime = q
@@ -404,11 +523,11 @@ def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
             hr = int(str(gtime).split(":")[0]) if gtime and ":" in str(gtime) else 13
         except Exception:
             hr = 13
-        target_str = f"{gday}T{hr:02d}:00"
+        target_str = f"{gday[:10]}T{hr:02d}:00"
         if target_str in times:
             i0 = times.index(target_str)
         else:
-            day_matches = [i for i, ts in enumerate(times) if ts.startswith(str(gday))]
+            day_matches = [i for i, ts in enumerate(times) if ts.startswith(str(gday[:10]))]
             if not day_matches:
                 continue
             i0 = day_matches[min(hr, len(day_matches) - 1)]
@@ -428,6 +547,31 @@ def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
             "snow_cm": float(np.sum(snows)) if snows else 0.0,
             "wcode": int(max(wcodes)) if wcodes else 0,
         }
+    return out
+
+
+def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
+    """Primary: NOAA/NWS parallel hourly fetch. Backup: Open-Meteo. Never caches empty failures."""
+    if not outdoor_queries:
+        return {}
+    now_ts = time.time()
+    cached = _WX_TTL_CACHE.get(outdoor_queries)
+    if cached and (now_ts - cached[0]) < 1800 and cached[1]:
+        return cached[1]
+
+    out: dict = {}
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        for m_key, res in ex.map(_fetch_nws_one, outdoor_queries):
+            if res is not None:
+                out[m_key] = res
+
+    missing = [q for q in outdoor_queries if q[0] not in out]
+    if missing:
+        om_res = _fetch_open_meteo_fallback(missing)
+        out.update(om_res)
+
+    if out:
+        _WX_TTL_CACHE[outdoor_queries] = (now_ts, out)
     return out
 
 # =========================================================
