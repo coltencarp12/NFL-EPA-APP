@@ -167,11 +167,54 @@ def clean_jersey(val) -> str:
 def norm_name(s: str) -> str:
     return "".join(ch for ch in str(s).lower() if ch.isalnum())
 
-def safe_load_df(fn, *args, **kwargs) -> pd.DataFrame:
+def safe_load_df(
+    fn,
+    *args,
+    keep_cols: list[str] | None = None,
+    reg_only: bool = False,
+    latest_col: list[str] | None = None,
+    latest_group_col: list[str] | None = None,
+    **kwargs,
+) -> pd.DataFrame:
+    import gc
     try:
         res = fn(*args, **kwargs)
-        return res.to_pandas() if hasattr(res, "to_pandas") else pd.DataFrame(res)
+        is_polars = hasattr(res, "select") and hasattr(res, "to_pandas")
+        if is_polars:
+            if keep_cols:
+                present = [c for c in keep_cols if c in res.columns]
+                if present:
+                    res = res.select(present)
+            try:
+                import polars as pl
+                if reg_only and "season_type" in res.columns:
+                    res = res.filter(pl.col("season_type") == "REG")
+                if latest_col:
+                    lc = next((c for c in latest_col if c in res.columns), None)
+                    if lc and res[lc].null_count() < res.height:
+                        gc_col = next((c for c in (latest_group_col or []) if c in res.columns), None)
+                        if gc_col:
+                            res = res.filter(pl.col(lc) == pl.col(lc).max().over(gc_col))
+                        else:
+                            res = res.filter(pl.col(lc) == pl.col(lc).max())
+            except Exception:
+                pass
+            df = res.to_pandas()
+            del res
+        else:
+            df = pd.DataFrame(res)
+            if keep_cols:
+                present = [c for c in keep_cols if c in df.columns]
+                if present:
+                    df = df[present].copy()
+
+        f64_cols = df.select_dtypes(include=["float64"]).columns
+        if len(f64_cols) > 0:
+            df[f64_cols] = df[f64_cols].astype("float32")
+        gc.collect()
+        return df
     except Exception:
+        gc.collect()
         return pd.DataFrame()
 
 # =========================================================
@@ -332,29 +375,118 @@ def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
 # =========================================================
 # 4. CACHED NFLVERSE DATA LOADERS (ALL FREE FEEDS)
 # =========================================================
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_resource(ttl=3600, show_spinner=False)
 def load_raw_nfl_data(season: int) -> dict:
-    pbp = safe_load_df(nfl.load_pbp, season)
-    sched = safe_load_df(nfl.load_schedules, season)
-    players = safe_load_df(nfl.load_player_stats, season)
-    teams = safe_load_df(nfl.load_teams)
+    pbp = safe_load_df(
+        nfl.load_pbp,
+        season,
+        keep_cols=[
+            "season_type", "week", "game_id", "posteam", "defteam", "play_type",
+            "epa", "success", "qb_kneel", "qb_spike", "qtr", "wp",
+            "score_differential", "sack", "qb_hit", "interception", "fumble_lost",
+            "yardline_100", "fixed_drive", "fixed_drive_result", "touchdown",
+            "penalty", "penalty_type", "complete_pass", "receiver_player_id",
+            "passer_player_id", "passing_yards",
+        ],
+        reg_only=True,
+    )
+    sched = safe_load_df(
+        nfl.load_schedules,
+        season,
+        keep_cols=[
+            "season", "game_type", "week", "game_id", "home_team", "away_team",
+            "home_score", "away_score", "location", "roof", "gameday", "gametime",
+            "temp", "wind", "home_rest", "away_rest", "div_game",
+            "spread_line", "total_line", "home_moneyline", "away_moneyline",
+        ],
+    )
+    players = safe_load_df(
+        nfl.load_player_stats,
+        season,
+        keep_cols=[
+            "season_type", "week", "player_id", "player_display_name", "player_name",
+            "team", "recent_team", "position", "headshot_url", "opponent_team",
+            "opponent", "passing_yards", "rushing_yards", "receiving_yards",
+            "rushing_tds", "receiving_tds", "passing_tds", "completions",
+            "attempts", "passing_attempts", "carries", "receptions",
+            "passing_interceptions", "interceptions",
+        ],
+        reg_only=True,
+    )
+    teams = safe_load_df(
+        nfl.load_teams,
+        keep_cols=[
+            "team_abbr", "team_logo_espn", "team_logo_wikipedia",
+            "team_color", "team_color2", "team_nick", "team_name",
+        ],
+    )
 
-    rosters = safe_load_df(nfl.load_rosters_weekly, season)
+    roster_cols = ["gsis_id", "player_id", "team", "club_code", "status", "week", "jersey_number", "headshot_url"]
+    rosters = safe_load_df(nfl.load_rosters_weekly, season, keep_cols=roster_cols, latest_col=["week"])
     if rosters.empty:
-        rosters = safe_load_df(nfl.load_rosters, season)
+        rosters = safe_load_df(nfl.load_rosters, season, keep_cols=roster_cols)
 
-    depth = safe_load_df(nfl.load_depth_charts, season)
-    injuries = safe_load_df(nfl.load_injuries, season)
-
-    # New Advanced Colten Model Feeds
-    snaps = safe_load_df(nfl.load_snap_counts, season)
-    ngs_pass = safe_load_df(nfl.load_nextgen_stats, season, stat_type="passing")
-    ngs_rec = safe_load_df(nfl.load_nextgen_stats, season, stat_type="receiving")
-    ngs_rush = safe_load_df(nfl.load_nextgen_stats, season, stat_type="rushing")
-    pfr_pass = safe_load_df(nfl.load_pfr_advstats, season, stat_type="pass")
-    pfr_def = safe_load_df(nfl.load_pfr_advstats, season, stat_type="def")
-    officials = safe_load_df(nfl.load_officials, season)
-    ff_opp = safe_load_df(nfl.load_ff_opportunity, season)
+    depth = safe_load_df(
+        nfl.load_depth_charts,
+        season,
+        keep_cols=["gsis_id", "player_id", "team", "club_code", "pos_abb", "position", "pos_name", "pos_rank", "depth_team", "dt", "week"],
+        latest_col=["dt", "week"],
+        latest_group_col=["team", "club_code"],
+    )
+    injuries = safe_load_df(
+        nfl.load_injuries,
+        season,
+        keep_cols=["gsis_id", "player_id", "report_status", "game_status", "week"],
+        latest_col=["week"],
+    )
+    snaps = safe_load_df(
+        nfl.load_snap_counts,
+        season,
+        keep_cols=["player", "team", "offense_pct", "week"],
+    )
+    ngs_pass = safe_load_df(
+        nfl.load_nextgen_stats,
+        season,
+        stat_type="passing",
+        keep_cols=["player_gsis_id", "gsis_id", "player_id", "week", "completion_percentage_above_expectation"],
+    )
+    ngs_rec = safe_load_df(
+        nfl.load_nextgen_stats,
+        season,
+        stat_type="receiving",
+        keep_cols=["player_gsis_id", "gsis_id", "player_id", "week", "avg_separation", "avg_yac_above_expectation"],
+    )
+    ngs_rush = safe_load_df(
+        nfl.load_nextgen_stats,
+        season,
+        stat_type="rushing",
+        keep_cols=["player_gsis_id", "gsis_id", "player_id", "week", "rush_yards_over_expected_per_att", "efficiency"],
+    )
+    pfr_pass = safe_load_df(
+        nfl.load_pfr_advstats,
+        season,
+        stat_type="pass",
+        keep_cols=["team", "times_pressured_pct", "pressure_pct"],
+    )
+    pfr_def = safe_load_df(
+        nfl.load_pfr_advstats,
+        season,
+        stat_type="def",
+        keep_cols=["team", "times_pressured_pct", "pressure_pct"],
+    )
+    officials = safe_load_df(
+        nfl.load_officials,
+        season,
+        keep_cols=["game_id", "off_pos", "position", "name", "official_name"],
+    )
+    ff_opp = safe_load_df(
+        nfl.load_ff_opportunity,
+        season,
+        keep_cols=[
+            "player_id", "gsis_id", "rec_yards_gained_diff", "rush_yards_gained_diff",
+            "total_touchdown_exp", "rec_touchdown_exp", "total_touchdown", "rec_touchdown",
+        ],
+    )
 
     return {
         "pbp": pbp, "sched": sched, "players": players, "teams": teams,
@@ -1010,7 +1142,7 @@ def score_single_game(
         "ref_tot_adj": ref_tot_adj, "is_div": is_div, "avg_plays": avg_plays,
     }
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
 def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -> dict:
     weights = tuple_to_weights(weights_tuple)
     raw = load_raw_nfl_data(season)
