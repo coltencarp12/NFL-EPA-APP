@@ -267,16 +267,22 @@ def load_nfl_data(season: int):
     return pbp, sched, players
 
 def build_team_epa(pbp: pd.DataFrame):
-    df = pbp[(pbp["season_type"] == "REG") & (pbp["play_type"].isin(["pass", "rush"]))].dropna(
-        subset=["epa", "posteam", "defteam"]
-    )
+    df = pbp[
+        (pbp["season_type"] == "REG")
+        & (pbp["play_type"].isin(["pass", "run"]))
+        & (pbp["posteam"].notna())
+        & (pbp["defteam"].notna())
+        & (pbp["posteam"] != "")
+        & (pbp["defteam"] != "")
+    ].dropna(subset=["epa"])
+
     max_wk = int(df["week"].max())
     recent = df[df["week"] >= max(1, max_wk - 3)]
 
     def agg(data: pd.DataFrame, col: str, prefix: str) -> pd.DataFrame:
         all_p = data.groupby(col)["epa"].mean().rename(f"{prefix}_epa")
         pas = data[data["play_type"] == "pass"].groupby(col)["epa"].mean().rename(f"{prefix}_pass")
-        rus = data[data["play_type"] == "rush"].groupby(col)["epa"].mean().rename(f"{prefix}_rush")
+        rus = data[data["play_type"] == "run"].groupby(col)["epa"].mean().rename(f"{prefix}_rush")
         return pd.concat([all_p, pas, rus], axis=1)
 
     off_all = agg(df, "posteam", "off")
@@ -286,23 +292,25 @@ def build_team_epa(pbp: pd.DataFrame):
     plays_pg = df.groupby(["posteam", "game_id"]).size().groupby("posteam").mean().rename("plays_pg")
 
     stats = pd.concat([off_all, off_rec, def_all, def_rec, plays_pg], axis=1)
+    stats["plays_pg"] = stats["plays_pg"].fillna(62.0)
+
     for side in ["off", "def"]:
         for m in ["epa", "pass", "rush"]:
-            stats[f"{side}_{m}_blend"] = (
-                0.60 * stats[f"{side}_{m}"] + 0.40 * stats[f"{side}_rec_{m}"].fillna(stats[f"{side}_{m}"])
-            )
+            base_col = stats[f"{side}_{m}"].fillna(0.0)
+            rec_col = stats[f"{side}_rec_{m}"].fillna(base_col)
+            stats[f"{side}_{m}_blend"] = 0.60 * base_col + 0.40 * rec_col
 
     # Rankings (1 = best offense / best defense)
-    stats["off_rank"] = stats["off_epa_blend"].rank(ascending=False).astype(int)
-    stats["def_rank"] = stats["def_epa_blend"].rank(ascending=True).astype(int)
-    stats["off_pass_rank"] = stats["off_pass_blend"].rank(ascending=False).astype(int)
-    stats["def_pass_rank"] = stats["def_pass_blend"].rank(ascending=True).astype(int)
-    stats["off_rush_rank"] = stats["off_rush_blend"].rank(ascending=False).astype(int)
-    stats["def_rush_rank"] = stats["def_rush_blend"].rank(ascending=True).astype(int)
+    stats["off_rank"] = stats["off_epa_blend"].rank(ascending=False).fillna(16).astype(int)
+    stats["def_rank"] = stats["def_epa_blend"].rank(ascending=True).fillna(16).astype(int)
+    stats["off_pass_rank"] = stats["off_pass_blend"].rank(ascending=False).fillna(16).astype(int)
+    stats["def_pass_rank"] = stats["def_pass_blend"].rank(ascending=True).fillna(16).astype(int)
+    stats["off_rush_rank"] = stats["off_rush_blend"].rank(ascending=False).fillna(16).astype(int)
+    stats["def_rush_rank"] = stats["def_rush_blend"].rank(ascending=True).fillna(16).astype(int)
 
     lg_epa = float(df["epa"].mean())
     lg_pass = float(df[df["play_type"] == "pass"]["epa"].mean())
-    lg_rush = float(df[df["play_type"] == "rush"]["epa"].mean())
+    lg_rush = float(df[df["play_type"] == "run"]["epa"].mean())
     return stats, lg_epa, lg_pass, lg_rush
 
 # ---------------------------------------------------------
