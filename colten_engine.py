@@ -285,6 +285,7 @@ from datetime import timezone
 
 _NWS_POINTS_CACHE: dict[tuple[float, float], str] = {}
 _WX_TTL_CACHE: dict[tuple, tuple[float, dict]] = {}
+_LAST_WX_NOTE: str = ""
 
 def interpret_weather_impact(
     is_enclosed: bool,
@@ -310,7 +311,7 @@ def interpret_weather_impact(
     if missing_both:
         return {
             "is_enclosed": False, "is_bad": False, "icon": "⏳",
-            "label": "Outdoor • Live Forecast Pending",
+            "label": "Outdoor • Forecast Pending (Tap 🔄)",
             "temp": 58.0, "wind": 6.0, "precip_prob": 0.0,
             "total_adj": 0.0, "pass_mult": 1.0, "rush_mult": 1.0,
             "run_spread_weight": 0.0, "source": "Pending",
@@ -330,7 +331,7 @@ def interpret_weather_impact(
     raw_pass_drop = 0.0
     raw_rush_boost = 0.0
 
-    # Wind impact (starts at 10 mph, ramps smoothly)
+    # Wind impact (starts at 10 mph)
     if w > 10.0:
         excess = w - 10.0
         raw_tot -= min(5.8, 0.22 * excess)
@@ -353,7 +354,7 @@ def interpret_weather_impact(
         raw_pass_drop += 0.09 * sev
         raw_rush_boost += 0.05 * sev
 
-    # Cold-air impact (starts gently below 42F, steeper below freezing)
+    # Cold-air impact (below 42F, steeper below freezing)
     if t < 42.0:
         cold_gap = 42.0 - t
         raw_tot -= min(3.0, 0.06 * cold_gap + (0.04 * max(0.0, 32.0 - t)))
@@ -391,6 +392,23 @@ def interpret_weather_impact(
     }
 
 
+def _http_get_json(url: str, headers: dict | None = None, timeout: float = 8.0) -> tuple[dict | list | None, str]:
+    hdrs = headers or {"User-Agent": "ColtenNFLModel/2.2"}
+    try:
+        import requests
+        r = requests.get(url, headers=hdrs, timeout=timeout)
+        if r.status_code == 200:
+            return r.json(), ""
+        return None, f"HTTP {r.status_code}"
+    except Exception as e1:
+        try:
+            req = urllib.request.Request(url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8")), ""
+        except Exception as e2:
+            return None, str(e2)[:55] or str(e1)[:55]
+
+
 def _kickoff_utc(gday: str, gtime: str) -> datetime:
     try:
         parts = str(gtime or "13:00").split(":")
@@ -403,175 +421,165 @@ def _kickoff_utc(gday: str, gtime: str) -> datetime:
         from zoneinfo import ZoneInfo
         return naive.replace(tzinfo=ZoneInfo("America/New_York")).astimezone(timezone.utc)
     except Exception:
-        # Fallback: standard EST (-5h)
         return naive.replace(tzinfo=timezone(timedelta(hours=-5))).astimezone(timezone.utc)
 
 
-def _fetch_nws_one(q: tuple) -> tuple[str, dict | None]:
-    """Fetches official NOAA/NWS hourly kickoff forecast for a single U.S. stadium."""
+def _fetch_open_meteo_one(q: tuple) -> tuple[str, dict | None, str]:
+    """Per-stadium Open-Meteo call using GMT + past_days=2 so one game can never break the slate."""
+    m_key, lat, lon, gday, gtime = q
+    url = (
+        f"https://api.open-meteo.com/v1/forecast?"
+        f"latitude={float(lat):.4f}&longitude={float(lon):.4f}"
+        f"&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,wind_speed_10m,weather_code"
+        f"&temperature_unit=fahrenheit&wind_speed_unit=mph"
+        f"&timezone=GMT&past_days=2&forecast_days=16"
+    )
+    data, err = _http_get_json(url, timeout=8.0)
+    if not isinstance(data, dict):
+        return m_key, None, f"OM:{err or 'bad_json'}"
+
+    hourly = data.get("hourly", {})
+    times = hourly.get("time", [])
+    if not times:
+        return m_key, None, "OM:no_times"
+
+    ko_utc = _kickoff_utc(gday, gtime)
+    target_str = ko_utc.strftime("%Y-%m-%dT%H:00")
+    if target_str in times:
+        i0 = times.index(target_str)
+    else:
+        day_prefix = ko_utc.strftime("%Y-%m-%d")
+        matches = [i for i, ts in enumerate(times) if ts.startswith(day_prefix)]
+        if not matches:
+            return m_key, None, f"OM:date_miss({day_prefix})"
+        i0 = matches[min(ko_utc.hour, len(matches) - 1)]
+
+    sl = slice(i0, min(i0 + 3, len(times)))
+    temps = [v for v in hourly.get("temperature_2m", [])[sl] if v is not None]
+    winds = [v for v in hourly.get("wind_speed_10m", [])[sl] if v is not None]
+    pprobs = [v for v in hourly.get("precipitation_probability", [])[sl] if v is not None]
+    precips = [v for v in hourly.get("precipitation", [])[sl] if v is not None]
+    snows = [v for v in hourly.get("snowfall", [])[sl] if v is not None]
+    wcodes = [v for v in hourly.get("weather_code", [])[sl] if v is not None]
+
+    return m_key, {
+        "temp": float(np.mean(temps)) if temps else 55.0,
+        "wind": float(np.max(winds)) if winds else 6.0,
+        "precip_prob": float(np.max(pprobs)) if pprobs else 0.0,
+        "precip_mm": float(np.sum(precips)) if precips else 0.0,
+        "snow_cm": float(np.sum(snows)) if snows else 0.0,
+        "wcode": int(max(wcodes)) if wcodes else 0,
+    }, ""
+
+
+def _fetch_nws_one(q: tuple) -> tuple[str, dict | None, str]:
+    """Backup NOAA/NWS hourly forecast for U.S. stadiums."""
     m_key, lat, lon, gday, gtime = q
     headers = {
         "User-Agent": "(TheColtenModelNFL, coltenmodel@local.app)",
         "Accept": "application/geo+json",
     }
     pt_key = (round(float(lat), 4), round(float(lon), 4))
-    try:
-        hourly_url = _NWS_POINTS_CACHE.get(pt_key)
+    hourly_url = _NWS_POINTS_CACHE.get(pt_key)
+    if not hourly_url:
+        pt_data, err = _http_get_json(f"https://api.weather.gov/points/{pt_key[0]},{pt_key[1]}", headers=headers, timeout=6.0)
+        if not isinstance(pt_data, dict):
+            return m_key, None, f"NWS:{err}"
+        hourly_url = pt_data.get("properties", {}).get("forecastHourly", "")
         if not hourly_url:
-            pt_url = f"https://api.weather.gov/points/{pt_key[0]},{pt_key[1]}"
-            req = urllib.request.Request(pt_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=5.0) as resp:
-                pt_data = json.loads(resp.read().decode("utf-8"))
-            hourly_url = pt_data.get("properties", {}).get("forecastHourly", "")
-            if not hourly_url:
-                return m_key, None
-            _NWS_POINTS_CACHE[pt_key] = hourly_url
+            return m_key, None, "NWS:no_url"
+        _NWS_POINTS_CACHE[pt_key] = hourly_url
 
-        req2 = urllib.request.Request(hourly_url, headers=headers)
-        with urllib.request.urlopen(req2, timeout=5.5) as resp2:
-            fc_data = json.loads(resp2.read().decode("utf-8"))
-        periods = fc_data.get("properties", {}).get("periods", [])
-        if not periods:
-            return m_key, None
+    fc_data, err2 = _http_get_json(hourly_url, headers=headers, timeout=7.0)
+    if not isinstance(fc_data, dict):
+        return m_key, None, f"NWS:{err2}"
+    periods = fc_data.get("properties", {}).get("periods", [])
+    if not periods:
+        return m_key, None, "NWS:no_periods"
 
-        ko_utc = _kickoff_utc(gday, gtime)
-        ko_end = ko_utc + timedelta(hours=3)
-        matched = []
-        for p in periods:
-            st_s = p.get("startTime", "")
-            if not st_s:
-                continue
-            p_dt = datetime.fromisoformat(st_s.replace("Z", "+00:00")).astimezone(timezone.utc)
-            if (ko_utc - timedelta(minutes=45)) <= p_dt <= ko_end:
-                matched.append(p)
-
-        if not matched:
-            return m_key, None
-
-        temps, winds, pprobs, texts = [], [], [], []
-        for p in matched[:3]:
-            if p.get("temperature") is not None:
-                temps.append(float(p["temperature"]))
-            nums = [float(n) for n in re.findall(r"\d+", str(p.get("windSpeed", "")))]
-            if nums:
-                winds.append(max(nums))
-            pop_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
-            pprobs.append(float(pop_val) if pop_val is not None else 0.0)
-            texts.append(str(p.get("shortForecast", "")).lower())
-
-        joined = " ".join(texts)
-        max_pp = max(pprobs) if pprobs else 0.0
-        precip_mm, snow_cm, wcode = 0.0, 0.0, 0
-
-        if "thunder" in joined or "storm" in joined:
-            wcode = 95
-            precip_mm = 2.0 if max_pp >= 40 else 0.5
-        elif "snow" in joined or "sleet" in joined or "blizzard" in joined or "flurr" in joined:
-            wcode = 73
-            snow_cm = 1.0 if max_pp >= 40 else 0.2
-        elif "rain" in joined or "shower" in joined or "drizzle" in joined:
-            wcode = 61
-            precip_mm = 1.8 if max_pp >= 50 else 0.4
-        elif "cloud" in joined or "overcast" in joined:
-            wcode = 3
-
-        return m_key, {
-            "temp": float(np.mean(temps)) if temps else 55.0,
-            "wind": float(max(winds)) if winds else 6.0,
-            "precip_prob": max_pp,
-            "precip_mm": precip_mm,
-            "snow_cm": snow_cm,
-            "wcode": wcode,
-        }
-    except Exception:
-        return m_key, None
-
-
-def _fetch_open_meteo_fallback(queries: list[tuple]) -> dict:
-    """Backup forecast via Open-Meteo (with matched timezone list & tight date range)."""
-    if not queries:
-        return {}
-    lats = ",".join(f"{q[1]:.4f}" for q in queries)
-    lons = ",".join(f"{q[2]:.4f}" for q in queries)
-    tzs = ",".join(["America%2FNew_York"] * len(queries))
-    dates = sorted(q[3][:10] for q in queries)
-    url = (
-        f"https://api.open-meteo.com/v1/forecast?"
-        f"latitude={lats}&longitude={lons}"
-        f"&hourly=temperature_2m,precipitation_probability,precipitation,snowfall,wind_speed_10m,weather_code"
-        f"&temperature_unit=fahrenheit&wind_speed_unit=mph"
-        f"&timezone={tzs}&start_date={dates[0]}&end_date={dates[-1]}"
-    )
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "ColtenNFLModel/2.1"})
-        with urllib.request.urlopen(req, timeout=8.0) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-    except Exception:
-        return {}
-
-    entries = raw if isinstance(raw, list) else [raw]
-    out = {}
-    for idx, q in enumerate(queries):
-        if idx >= len(entries):
-            break
-        m_key, _, _, gday, gtime = q
-        hourly = entries[idx].get("hourly", {})
-        times = hourly.get("time", [])
-        if not times:
+    ko_utc = _kickoff_utc(gday, gtime)
+    ko_end = ko_utc + timedelta(hours=3)
+    matched = []
+    for p in periods:
+        st_s = p.get("startTime", "")
+        if not st_s:
             continue
-        try:
-            hr = int(str(gtime).split(":")[0]) if gtime and ":" in str(gtime) else 13
-        except Exception:
-            hr = 13
-        target_str = f"{gday[:10]}T{hr:02d}:00"
-        if target_str in times:
-            i0 = times.index(target_str)
-        else:
-            day_matches = [i for i, ts in enumerate(times) if ts.startswith(str(gday[:10]))]
-            if not day_matches:
-                continue
-            i0 = day_matches[min(hr, len(day_matches) - 1)]
+        p_dt = datetime.fromisoformat(st_s.replace("Z", "+00:00")).astimezone(timezone.utc)
+        if (ko_utc - timedelta(minutes=45)) <= p_dt <= ko_end:
+            matched.append(p)
+    if not matched:
+        return m_key, None, "NWS:window_miss"
 
-        sl = slice(i0, min(i0 + 3, len(times)))
-        temps = [v for v in hourly.get("temperature_2m", [])[sl] if v is not None]
-        winds = [v for v in hourly.get("wind_speed_10m", [])[sl] if v is not None]
-        pprobs = [v for v in hourly.get("precipitation_probability", [])[sl] if v is not None]
-        precips = [v for v in hourly.get("precipitation", [])[sl] if v is not None]
-        snows = [v for v in hourly.get("snowfall", [])[sl] if v is not None]
-        wcodes = [v for v in hourly.get("weather_code", [])[sl] if v is not None]
-        out[m_key] = {
-            "temp": float(np.mean(temps)) if temps else 55.0,
-            "wind": float(np.max(winds)) if winds else 6.0,
-            "precip_prob": float(np.max(pprobs)) if pprobs else 0.0,
-            "precip_mm": float(np.sum(precips)) if precips else 0.0,
-            "snow_cm": float(np.sum(snows)) if snows else 0.0,
-            "wcode": int(max(wcodes)) if wcodes else 0,
-        }
-    return out
+    temps, winds, pprobs, texts = [], [], [], []
+    for p in matched[:3]:
+        if p.get("temperature") is not None:
+            temps.append(float(p["temperature"]))
+        nums = [float(n) for n in re.findall(r"\d+", str(p.get("windSpeed", "")))]
+        if nums:
+            winds.append(max(nums))
+        pop_val = (p.get("probabilityOfPrecipitation") or {}).get("value")
+        pprobs.append(float(pop_val) if pop_val is not None else 0.0)
+        texts.append(str(p.get("shortForecast", "")).lower())
+
+    joined = " ".join(texts)
+    max_pp = max(pprobs) if pprobs else 0.0
+    precip_mm, snow_cm, wcode = 0.0, 0.0, 0
+    if "thunder" in joined or "storm" in joined:
+        wcode, precip_mm = 95, (2.0 if max_pp >= 40 else 0.5)
+    elif "snow" in joined or "sleet" in joined or "blizzard" in joined or "flurr" in joined:
+        wcode, snow_cm = 73, (1.0 if max_pp >= 40 else 0.2)
+    elif "rain" in joined or "shower" in joined or "drizzle" in joined:
+        wcode, precip_mm = 61, (1.8 if max_pp >= 50 else 0.4)
+    elif "cloud" in joined or "overcast" in joined:
+        wcode = 3
+
+    return m_key, {
+        "temp": float(np.mean(temps)) if temps else 55.0,
+        "wind": float(max(winds)) if winds else 6.0,
+        "precip_prob": max_pp,
+        "precip_mm": precip_mm,
+        "snow_cm": snow_cm,
+        "wcode": wcode,
+    }, ""
 
 
 def fetch_week_weather_raw(outdoor_queries: tuple) -> dict:
-    """Primary: NOAA/NWS parallel hourly fetch. Backup: Open-Meteo. Never caches empty failures."""
+    """Primary: per-stadium Open-Meteo (GMT). Backup: NOAA/NWS. Never caches failures."""
+    global _LAST_WX_NOTE
     if not outdoor_queries:
+        _LAST_WX_NOTE = "0 upcoming outdoor games in this week's 16-day forecast window"
         return {}
+
     now_ts = time.time()
     cached = _WX_TTL_CACHE.get(outdoor_queries)
     if cached and (now_ts - cached[0]) < 1800 and cached[1]:
+        _LAST_WX_NOTE = f"Live Weather ({len(cached[1])}/{len(outdoor_queries)} outdoor)"
         return cached[1]
 
     out: dict = {}
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        for m_key, res in ex.map(_fetch_nws_one, outdoor_queries):
+    errors: list[str] = []
+
+    with ThreadPoolExecutor(max_workers=4) as ex:
+        for m_key, res, err in ex.map(_fetch_open_meteo_one, outdoor_queries):
             if res is not None:
                 out[m_key] = res
+            elif err:
+                errors.append(err)
 
     missing = [q for q in outdoor_queries if q[0] not in out]
     if missing:
-        om_res = _fetch_open_meteo_fallback(missing)
-        out.update(om_res)
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            for m_key, res, err in ex.map(_fetch_nws_one, missing):
+                if res is not None:
+                    out[m_key] = res
+                elif err:
+                    errors.append(err)
 
     if out:
         _WX_TTL_CACHE[outdoor_queries] = (now_ts, out)
+        _LAST_WX_NOTE = f"Live Weather ({len(out)}/{len(outdoor_queries)} outdoor)"
+    else:
+        _LAST_WX_NOTE = f"Weather fetch empty ({errors[0] if errors else 'no response'})"
     return out
 
 # =========================================================
