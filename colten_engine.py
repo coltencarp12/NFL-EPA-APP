@@ -774,7 +774,7 @@ def load_raw_nfl_data(season: int) -> dict:
             "passer_player_id", "passing_yards",
         ],
     )
-        sched = safe_load_df(
+    sched = safe_load_df(
         nfl.load_schedules,
         season,
         keep_cols=[
