@@ -1009,6 +1009,110 @@ def build_referee_tendencies(officials: pd.DataFrame, pbp: pd.DataFrame) -> tupl
             "pen_pg": pens_pg, "dpi_pg": dpis_pg, "total_adj": tot_adj, "pass_mult": pass_mult,
         }
     return game_to_ref, ref_stats
+_REF_TTL_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+
+_TEAM_NICKS_FALLBACK = {
+    "ARI": "Cardinals", "ATL": "Falcons", "BAL": "Ravens", "BUF": "Bills",
+    "CAR": "Panthers", "CHI": "Bears", "CIN": "Bengals", "CLE": "Browns",
+    "DAL": "Cowboys", "DEN": "Broncos", "DET": "Lions", "GB": "Packers",
+    "HOU": "Texans", "IND": "Colts", "JAX": "Jaguars", "JAC": "Jaguars",
+    "KC": "Chiefs", "LA": "Rams", "LAR": "Rams", "LAC": "Chargers",
+    "LV": "Raiders", "MIA": "Dolphins", "MIN": "Vikings", "NE": "Patriots",
+    "NO": "Saints", "NYG": "Giants", "NYJ": "Jets", "PHI": "Eagles",
+    "PIT": "Steelers", "SEA": "Seahawks", "SF": "49ers", "TB": "Buccaneers",
+    "TEN": "Titans", "WAS": "Commanders", "WSH": "Commanders",
+}
+
+def fetch_pregame_refs(
+    season: int,
+    week: int,
+    week_games: pd.DataFrame,
+    team_meta: dict,
+    ref_stats: dict,
+    existing_map: dict,
+) -> dict:
+    """Fills missing upcoming game_id -> referee assignments from Football Zebras."""
+    import html as _html
+    import urllib.parse
+
+    if week_games.empty or not ref_stats:
+        return {}
+
+    # Skip network call if every game in this week already has a referee
+    missing_rows = [
+        g for _, g in week_games.iterrows()
+        if str(g.get("game_id", "")) not in existing_map
+    ]
+    if not missing_rows:
+        return {}
+
+    cache_key = (int(season), int(week))
+    now_ts = time.time()
+    cached = _REF_TTL_CACHE.get(cache_key)
+    if cached and (now_ts - cached[0]) < 3600 and cached[1]:
+        return cached[1]
+
+    hdrs = {"User-Agent": "Mozilla/5.0 (ColtenNFLModel/2.3)"}
+    html_blob = ""
+
+    # 1. Try Football Zebras WordPress REST API
+    q_str = urllib.parse.quote_plus(f"Week {week} referee assignments")
+    wp_url = f"https://www.footballzebras.com/wp-json/wp/v2/posts?search={q_str}&per_page=5"
+    posts, _ = _http_get_json(wp_url, headers=hdrs, timeout=7.0)
+    if isinstance(posts, list):
+        for p in posts:
+            title = _html.unescape(str((p.get("title") or {}).get("rendered", ""))).lower()
+            date_s = str(p.get("date", ""))
+            if f"week {week}" in title and "assignment" in title and str(season) in (date_s + title + str(p.get("slug", ""))):
+                html_blob = str((p.get("content") or {}).get("rendered", ""))
+                break
+
+    # 2. Fallback: Assignments RSS feed
+    if not html_blob:
+        try:
+            req = urllib.request.Request("https://www.footballzebras.com/category/assignments/feed/", headers=hdrs)
+            with urllib.request.urlopen(req, timeout=7.0) as resp:
+                rss = resp.read().decode("utf-8", errors="ignore")
+            m_link = re.search(
+                rf"<link>(https://www\.footballzebras\.com/[^<]*week-{week}-referee-assignments[^<]*)</link>",
+                rss,
+                flags=re.IGNORECASE,
+            )
+            if m_link:
+                req2 = urllib.request.Request(m_link.group(1), headers=hdrs)
+                with urllib.request.urlopen(req2, timeout=7.0) as resp2:
+                    html_blob = resp2.read().decode("utf-8", errors="ignore")
+        except Exception:
+            pass
+
+    if not html_blob:
+        return {}
+
+    # Strip tags into clean searchable text
+    plain = re.sub(r"<[^>]+>", " ", _html.unescape(html_blob))
+    plain = re.sub(r"\s+", " ", plain)
+    known_refs = sorted(ref_stats.keys(), key=len, reverse=True)
+
+    found: dict[str, str] = {}
+    for g in missing_rows:
+        gid = str(g.get("game_id", ""))
+        away, home = str(g["away_team"]), str(g["home_team"])
+        a_nick = team_meta.get(away, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(away, away)
+        h_nick = team_meta.get(home, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(home, home)
+
+        pat = rf"{re.escape(a_nick)}\s+(?:at|@|vs\.?)\s+{re.escape(h_nick)}"
+        m = re.search(pat, plain, flags=re.IGNORECASE)
+        if not m:
+            continue
+        window = plain[m.end() : m.end() + 140].lower()
+        for rname in known_refs:
+            if rname.lower() in window:
+                found[gid] = rname
+                break
+
+    if found:
+        _REF_TTL_CACHE[cache_key] = (now_ts, found)
+    return found
 
 def build_first_drive_metrics(pbp: pd.DataFrame):
     if pbp.empty or "fixed_drive" not in pbp.columns or "fixed_drive_result" not in pbp.columns:
@@ -1396,7 +1500,9 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
     snap_signals, ngs_signals, opp_signals, adv_tags = build_player_advanced_signals(raw)
 
     week_games = reg_sched[reg_sched["week"] == selected_week].copy()
-
+    pregame_refs = fetch_pregame_refs(season, selected_week, week_games, team_meta, ref_stats, game_to_ref)
+    game_to_ref.update(pregame_refs)
+    
     # Batched live weather fetch for outdoor games
     today_dt = datetime.now().date()
     outdoor_queries = []
