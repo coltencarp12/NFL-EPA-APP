@@ -1818,14 +1818,14 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
     team_epa, lg_epa, lg_pass, lg_rush, lg_rz, lg_plays = build_colten_team_metrics(
         pbp, raw["pfr_pass"], raw["pfr_def"], weights
     )
-        game_to_ref, ref_stats = build_referee_tendencies(raw["officials"], pbp, reg_sched)
+    game_to_ref, ref_stats = build_referee_tendencies(raw["officials"], pbp, reg_sched)
     team_fd, rec_fd_games, qb_fd_yds = build_first_drive_metrics(pbp)
     active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, jersey_map, headshot_map, filter_status = (
         build_active_player_filters(raw["rosters"], raw["depth"], raw["injuries"], players)
     )
     snap_signals, ngs_signals, opp_signals, adv_tags = build_player_advanced_signals(raw)
 
-        week_games = reg_sched[reg_sched["week"] == selected_week].copy()
+    week_games = reg_sched[reg_sched["week"] == selected_week].copy()
     pregame_refs, extra_ref_stats = fetch_pregame_refs(season, selected_week, week_games, team_meta, ref_stats, game_to_ref)
     game_to_ref.update(pregame_refs)
     for rk, rv in extra_ref_stats.items():
@@ -1887,7 +1887,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                 False, g.get("temp", np.nan), g.get("wind", np.nan), 0, 0, 0, 0, "Schedule/Fallback", weights["weather_scale"]
             )
 
-                ref_name = game_to_ref.get(gid, "")
+        ref_name = game_to_ref.get(gid, "")
         ref_info = lookup_ref_stats(ref_name, ref_stats) if ref_name else None
 
         sc = score_single_game(g, team_epa, lg_epa, lg_rz, lg_ppg, lg_plays, wx, ref_info, weights)
@@ -2340,7 +2340,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                     else [f"W{int(w)}" for w in tail5["week"].tolist()]
                 )
 
-                                conflict_key = f"prop_{pinfo['pid']}_{plabel}"
+                conflict_key = f"prop_{pinfo['pid']}_{plabel}"
                 prop_meta = {
                     "player": pinfo["player"], "prop_label": plabel, "proj": proj,
                     "season_avg": season_avg, "std": std_val, "est_line": est_line,
@@ -2557,7 +2557,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
                     line_fd_y = max(math.floor(avg_fd_y) + 0.5, 14.5)
                     p_ov = float(np.clip(norm_cdf((proj_fd_y - line_fd_y) / std_fd_y), 0.20, 0.80))
                     p_un = 1.0 - p_ov
-                                        ckey = f"fd_qbyds_{pinfo['pid']}"
+                    ckey = f"fd_qbyds_{pinfo['pid']}"
                     qb_fd_meta = {
                         "player": pinfo["player"], "prop_label": "Pass Yds", "proj": proj_fd_y,
                         "season_avg": avg_fd_y, "std": std_fd_y, "est_line": line_fd_y,
