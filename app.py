@@ -18,6 +18,9 @@ from colten_engine import (
     american_to_implied_prob,
     get_season_weeks,
     compute_week_bundle,
+    prop_slider_bounds,
+    reprice_prop_leg,
+    apply_custom_lines_to_pool,
 )
 from colten_parlays import (
     generate_studio_parlays,
@@ -61,6 +64,10 @@ for k, default_val in [
     ("parlay_mix", "All Markets"),
     ("avatar_style", "📸 Photos"),
     ("bankroll", 250.0),
+    ("custom_lines": {}),
+    ("line_reset_ver": 0),
+
+    
 ]:
     if k not in st.session_state:
         st.session_state[k] = default_val
@@ -128,6 +135,53 @@ def load_parlay_to_slip(legs: list[dict]):
 
 def shift_week(new_week: int):
     st.session_state.selected_week = new_week
+
+def on_line_slider_change(ckey: str, wkey: str):
+    new_val = float(st.session_state[wkey])
+    st.session_state.custom_lines[ckey] = new_val
+    for lid, sleg in list(st.session_state.slip.items()):
+        if sleg.get("conflict_key") == ckey and sleg.get("prop_meta"):
+            st.session_state.slip[lid] = reprice_prop_leg(sleg, new_val)
+
+def reset_custom_lines():
+    st.session_state.custom_lines = {}
+    st.session_state.line_reset_ver += 1
+    for lid, sleg in list(st.session_state.slip.items()):
+        if sleg.get("prop_meta"):
+            st.session_state.slip[lid] = reprice_prop_leg(sleg, sleg["prop_meta"]["est_line"])
+
+def render_custom_lines_bar(prefix: str):
+    n_cust = len(st.session_state.custom_lines)
+    if n_cust == 0:
+        return
+    c1, c2 = st.columns([3.0, 1.4])
+    with c1:
+        st.info(f"🎚️ **{n_cust} custom DK/FD line{'s' if n_cust > 1 else ''} active** — synced across Props, Auto-Parlays & Bet Slip.")
+    with c2:
+        st.button("↺ Reset Lines", key=f"{prefix}_rst_lines", use_container_width=True, on_click=reset_custom_lines)
+
+def render_parlay_line_tuner(legs: list[dict], prefix: str):
+    prop_legs = [l for l in legs if l.get("prop_meta")]
+    if not prop_legs:
+        return
+    ver = st.session_state.line_reset_ver
+    with st.expander(f"🎚️ Tune Prop Lines to Match DK/FD ({len(prop_legs)} legs)", expanded=False):
+        st.caption("Slide any line to match DraftKings or FanDuel — Hit % and Fair Odds update immediately.")
+        seen = set()
+        for leg in prop_legs:
+            ckey = leg["conflict_key"]
+            if ckey in seen:
+                continue
+            seen.add(ckey)
+            meta = leg["prop_meta"]
+            cur_val = float(st.session_state.custom_lines.get(ckey, meta["est_line"]))
+            lo, hi, step = prop_slider_bounds(meta, cur_val)
+            wkey = f"tun_{prefix}_{ckey}_v{ver}"
+            st.slider(
+                f"{meta['player']} • {meta['prop_label']} (Colten Proj: {meta['proj']:.1f})",
+                min_value=lo, max_value=hi, value=cur_val, step=step,
+                key=wkey, on_change=on_line_slider_change, args=(ckey, wkey),
+            )
 
 def safe_metric(label: str, value: str, delta: str | None = None, spark: list | None = None):
     """Uses native metric sparklines when supported by the installed Streamlit version."""
@@ -200,6 +254,8 @@ def force_refresh_weather():
         colten_engine._WX_TTL_CACHE.clear()
     if hasattr(colten_engine, "_REF_TTL_CACHE"):
         colten_engine._REF_TTL_CACHE.clear()
+    if hasattr(colten_engine, "_ESPN_ODDS_CACHE"):
+        colten_engine._ESPN_ODDS_CACHE.clear()
     st.cache_data.clear()
     st.cache_resource.clear()
 
@@ -325,6 +381,7 @@ elif active_view == "🎯 Props":
         st.info("No games available for this week.")
     else:
         render_hidden_players_bar(st.session_state.hidden_players, "props", unhide_player, unhide_all_players)
+        render_custom_lines_bar("props")
 
         top_r1, top_r2 = st.columns([2.1, 1.5])
         with top_r1:
@@ -531,6 +588,13 @@ elif active_view == "🎯 Props":
                 st.info("No active qualifying starters found for this category.")
             else:
                 for pr in prop_rows[:12]:
+                                        ckey = pr["conflict_key"]
+                    ver = st.session_state.line_reset_ver
+                    cur_line = float(st.session_state.custom_lines.get(ckey, pr["est_line"]))
+                    ov_leg = reprice_prop_leg(pr["over_leg"], cur_line)
+                    un_leg = reprice_prop_leg(pr["under_leg"], cur_line)
+                    is_tuned = ckey in st.session_state.custom_lines
+
                     vis = player_visual_html(pr["headshot"], pr["jersey"], pr["team"], team_meta, avatar_style)
                     tlogo = team_logo_html(pr["team"], team_meta, "team-logo-sm")
                     adj_c = "#00E676" if pr["mult_pct"] >= 0 else "#F87171"
@@ -541,7 +605,8 @@ elif active_view == "🎯 Props":
                         if pr.get("sig_tags")
                         else ""
                     )
-                    l5_html = last5_chart_html(pr.get("last5_vals", []), pr.get("last5_lbls", []), pr["est_line"], is_td=False)
+                    l5_html = last5_chart_html(pr.get("last5_vals", []), pr.get("last5_lbls", []), cur_line, is_td=False)
+                    line_tag = f"<b style='color:#FACC15;'>{cur_line} (DK/FD)</b>" if is_tuned else f"<b>{cur_line}</b>"
 
                     hc1, hc2 = st.columns([4.4, 1.0])
                     with hc1:
@@ -556,7 +621,7 @@ elif active_view == "🎯 Props":
                                             <span style="color:{adj_c}; font-weight:700; font-size:0.75rem; white-space:nowrap;">Colten {pr['mult_pct']:+.1f}%</span>
                                         </div>
                                         <div style="font-size:0.78rem; color:#94A3B8; margin-top:1px;">{tlogo} {pr['team']} {pr['role_tag']} vs {pr['opp']}</div>
-                                        <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">Colten Proj: <b style="color:#00E676;">{pr['proj']:.1f}</b> • L4 Avg: <b>{pr['last4_avg']:.1f}</b> • Est: <b>{pr['est_line']}</b></div>
+                                        <div style="font-size:0.80rem; color:#CBD5E1; margin-top:3px;">Colten Proj: <b style="color:#00E676;">{pr['proj']:.1f}</b> • L4 Avg: <b>{pr['last4_avg']:.1f}</b> • Line: {line_tag}</div>
                                     </div>
                                 </div>
                                 {sig_html}
@@ -568,16 +633,22 @@ elif active_view == "🎯 Props":
                     with hc2:
                         st.button("✕ Hide", key=f"hide_{cur_cat}_{pr['player_id']}", use_container_width=True, on_click=hide_player, args=(pr["player_id"], pr["player"]))
 
+                    lo, hi, step = prop_slider_bounds(ov_leg["prop_meta"], cur_line)
+                    wkey = f"pr_sl_{ckey}_v{ver}"
+                    st.slider(
+                        f"🎚️ Match DK/FD Line ({cur_cat})",
+                        min_value=lo, max_value=hi, value=cur_line, step=step,
+                        key=wkey, on_change=on_line_slider_change, args=(ckey, wkey),
+                    )
+
                     pc1, pc2 = st.columns(2)
                     with pc1:
-                        leg = pr["over_leg"]
-                        sel = leg["id"] in st.session_state.slip
-                        st.button(f"{'✓ ' if sel else ''}Over {pr['est_line']} {format_odds(pr['over_odds'])} ({pr['p_over']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
+                        sel = ov_leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Over {cur_line} {format_odds(ov_leg['book_odds'])} ({ov_leg['model_prob']*100:.0f}%)", key=f"btn_{ov_leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(ov_leg,))
                     with pc2:
-                        leg = pr["under_leg"]
-                        sel = leg["id"] in st.session_state.slip
-                        st.button(f"{'✓ ' if sel else ''}Under {pr['est_line']} {format_odds(pr['under_odds'])} ({pr['p_under']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
-
+                        sel = un_leg["id"] in st.session_state.slip
+                        st.button(f"{'✓ ' if sel else ''}Under {cur_line} {format_odds(un_leg['book_odds'])} ({un_leg['model_prob']*100:.0f}%)", key=f"btn_{un_leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(un_leg,))
+                        
                 # Custom FanDuel/DraftKings Prop Line Checker (with live Last-5 chart update)
                 st.divider()
                 st.markdown("#### 🔍 Check a Specific FanDuel / DraftKings Prop Line")
@@ -642,6 +713,7 @@ elif active_view == "🎯 Props":
 elif active_view == "⚡ Parlays":
     st.markdown("### ⚡ Colten Model Parlay Studio")
     render_hidden_players_bar(st.session_state.hidden_players, "parlays", unhide_player, unhide_all_players)
+    render_custom_lines_bar("parlays")
 
     st.segmented_control(
         "Parlay Scope",
@@ -692,16 +764,20 @@ elif active_view == "⚡ Parlays":
         m_legs = st.slider("⚖️ Middle Ground Legs (+301 to +1,000)", min_value=m_min, max_value=m_max, value=m_def, key=f"sl_m_{scope_tag}")
         j_legs = st.slider("🚀 Super Juiced Legs (+1,000+)", min_value=j_min, max_value=j_max, value=j_def, key=f"sl_j_{scope_tag}")
 
+        pool = apply_custom_lines_to_pool(pool, st.session_state.custom_lines)
         studio = generate_studio_parlays(pool, scope, c_legs, m_legs, j_legs)
 
         st.markdown("#### 🛡️ Conservative Parlays (+100 to +300)")
         ct1, ct2, ct3 = st.tabs(["1️⃣ Safe Floor", "2️⃣ Colten Edge", "3️⃣ Props & TDs"])
         with ct1:
             render_parlay_card("🛡️ Conservative #1 • Safe Floor", "Highest hit-probability anchors", "#00E676", studio["conservative"][0], team_meta, f"ld_{scope_tag}_c1", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["conservative"][0], f"{scope_tag}_c1")
         with ct2:
             render_parlay_card("🛡️ Conservative #2 • Colten +EV Edge", "Best math edge vs. Vegas lines", "#00E676", studio["conservative"][1], team_meta, f"ld_{scope_tag}_c2", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["conservative"][1], f"{scope_tag}_c2")
         with ct3:
             render_parlay_card("🛡️ Conservative #3 • Props & TDs", "Player-prop focused conservative build", "#00E676", studio["conservative"][2], team_meta, f"ld_{scope_tag}_c3", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["conservative"][2], f"{scope_tag}_c3")
 
         st.divider()
 
@@ -709,15 +785,19 @@ elif active_view == "⚡ Parlays":
         mt1, mt2, mt3 = st.tabs(["1️⃣ Balanced Value", "2️⃣ Weather & Matchup", "3️⃣ TD & Yardage"])
         with mt1:
             render_parlay_card("⚖️ Middle #1 • Balanced Value", "Top positive-EV blend for +301 to +1,000", "#38BDF8", studio["middle"][0], team_meta, f"ld_{scope_tag}_m1", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["middle"][0], f"{scope_tag}_m1")
         with mt2:
             render_parlay_card("⚖️ Middle #2 • Matchup & Weather", "Anchored by Colten Model game/weather angles", "#38BDF8", studio["middle"][1], team_meta, f"ld_{scope_tag}_m2", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["middle"][1], f"{scope_tag}_m2")
         with mt3:
             render_parlay_card("⚖️ Middle #3 • TD & Yardage Upside", "Touchdown & player-prop payout mix", "#38BDF8", studio["middle"][2], team_meta, f"ld_{scope_tag}_m3", load_parlay_to_slip)
+            render_parlay_line_tuner(studio["middle"][2], f"{scope_tag}_m3")
 
         st.divider()
 
         st.markdown("#### 🚀 Super Juiced Longshot (+1,000+)")
         render_parlay_card("🚀 Super Juiced Longshot", "Max-upside positive-edge lotto", "#F59E0B", studio["juiced"], team_meta, f"ld_{scope_tag}_j", load_parlay_to_slip)
+        render_parlay_line_tuner(studio["juiced"], f"{scope_tag}_j")
 
 # =========================================================
 # VIEW 4: SMART BET SLIP (CORRELATIONS + FD/DK + KELLY SIZER)
@@ -764,6 +844,7 @@ elif active_view == "🎫 Bet Slip":
             with lc2:
                 st.button("✕", key=f"rm_{leg['id']}", use_container_width=True, on_click=remove_leg, args=(leg["id"],))
 
+        render_parlay_line_tuner(slip_legs, "slip")
         st.button("🗑️ Clear All Legs", key="clear_all_slip", use_container_width=True, on_click=clear_slip)
 
         # SGP Correlation Detector
