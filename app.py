@@ -194,9 +194,15 @@ if is_custom_w:
             on_click=reset_weights_to_canonical,
         )
 
-# Week Selector
+def force_refresh_weather():
+    import colten_engine
+    if hasattr(colten_engine, "_WX_TTL_CACHE"):
+        colten_engine._WX_TTL_CACHE.clear()
+    st.cache_data.clear()
+
+# Week Selector + Live Weather Refresh
 wk_idx = all_weeks.index(st.session_state.selected_week)
-wc1, wc2, wc3 = st.columns([1, 2, 1])
+wc1, wc2, wc3, wc4 = st.columns([1.0, 1.8, 1.0, 0.7])
 with wc1:
     st.button(
         "◀ Prev",
@@ -220,6 +226,20 @@ with wc3:
         on_click=shift_week,
         args=(all_weeks[min(len(all_weeks) - 1, wk_idx + 1)],),
     )
+with wc4:
+    st.button(
+        "🔄",
+        key="wx_refresh_btn",
+        help="Refresh live weather & weekly projections",
+        use_container_width=True,
+        on_click=force_refresh_weather,
+    )
+
+if "Live Weather" not in bundle["filter_note"]:
+    import colten_engine
+    wx_diag = getattr(colten_engine, "_LAST_WX_NOTE", "")
+    if wx_diag:
+        st.caption(f"🌦️ Weather status: {wx_diag}")
 
 # Floating Active Bet Slip Strip
 slip_count = len(st.session_state.slip)
