@@ -586,7 +586,7 @@ elif active_view == "🎯 Props":
                 st.info("No active qualifying starters found for this category.")
             else:
                 for pr in prop_rows[:12]:
-                                        ckey = pr["conflict_key"]
+                    ckey = pr["conflict_key"]
                     ver = st.session_state.line_reset_ver
                     cur_line = float(st.session_state.custom_lines.get(ckey, pr["est_line"]))
                     ov_leg = reprice_prop_leg(pr["over_leg"], cur_line)
