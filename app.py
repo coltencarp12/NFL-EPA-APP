@@ -950,7 +950,22 @@ elif active_view == "🧪 Lab":
             use_container_width=True,
             on_click=reset_weights_to_canonical,
         )
+    st.divider()
 
+    # --- SECTION 3: LIVE FEED & PARAMETER HEALTH CHECK ---
+    st.markdown("#### 🩺 Live Parameter & Feed Health Check")
+    fh = bundle.get("feed_health", [])
+    pa = bundle.get("param_audit", [])
+    live_feeds = sum(1 for r in fh if r["Status"].startswith("✅"))
+    st.caption(f"**{live_feeds}/{len(fh)} data feeds live** — proves which parameters are actively moving Week {st.session_state.selected_week} lines vs. lagging upstream.")
+
+    if pa:
+        st.markdown("**Colten Model Parameter Impact (This Week)**")
+        st.dataframe(pa, use_container_width=True, hide_index=True)
+
+    if fh:
+        with st.expander(f"📡 Raw Data Feed Diagnostics ({live_feeds}/{len(fh)} Live)", expanded=(live_feeds < len(fh))):
+            st.dataframe(fh, use_container_width=True, hide_index=True)
 # =========================================================
 # 5. STICKY BOTTOM NAVIGATION BAR
 # =========================================================
