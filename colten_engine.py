@@ -491,7 +491,7 @@ def build_colten_team_metrics(pbp: pd.DataFrame, pfr_pass: pd.DataFrame, pfr_def
     lg_neutral_pass = float((neutral["play_type"] == "pass").mean())
     team_proe = ((neutral.groupby("posteam")["play_type"].apply(lambda s: (s == "pass").mean())) - lg_neutral_pass).rename("proe")
 
-    # 5. Trench Matchups: OL Pass Protection vs DL Pressure Rate (PBP + PFR Advstats)
+        # 5. Trench Matchups: OL Pass Protection vs DL Pressure Rate (PBP + PFR Advstats)
     pass_plays = df[df["play_type"] == "pass"].copy()
     sacks = pass_plays["sack"].fillna(0.0) if "sack" in pass_plays.columns else 0.0
     hits = pass_plays["qb_hit"].fillna(0.0) if "qb_hit" in pass_plays.columns else 0.0
@@ -499,7 +499,7 @@ def build_colten_team_metrics(pbp: pd.DataFrame, pfr_pass: pd.DataFrame, pfr_def
     ol_press_allowed = pass_plays.groupby("posteam")["_press"].mean().rename("ol_press_allowed")
     dl_press_gen = pass_plays.groupby("defteam")["_press"].mean().rename("dl_press_gen")
 
-    # Enhance with PFR pressure % if loaded
+    # Enhance with PFR pressure % if loaded (keep explicit Series names!)
     if not pfr_pass.empty:
         tm_c = pick_col(pfr_pass, ["team"])
         pr_c = pick_col(pfr_pass, ["times_pressured_pct", "pressure_pct"])
@@ -509,17 +509,23 @@ def build_colten_team_metrics(pbp: pd.DataFrame, pfr_pass: pd.DataFrame, pfr_def
                 if pfr_ol.mean() > 1.0:
                     pfr_ol = pfr_ol / 100.0
                 pfr_ol_s = pfr_pass.assign(_p=pfr_ol).groupby(tm_c)["_p"].mean()
-                ol_press_allowed = 0.55 * ol_press_allowed + 0.45 * pfr_ol_s.reindex(ol_press_allowed.index).fillna(ol_press_allowed)
+                ol_press_allowed = (
+                    0.55 * ol_press_allowed
+                    + 0.45 * pfr_ol_s.reindex(ol_press_allowed.index).fillna(ol_press_allowed)
+                ).rename("ol_press_allowed")
     if not pfr_def.empty:
         tm_c = pick_col(pfr_def, ["team"])
-        pr_c = pick_col(pfr_def, ["def_times_hurried", "def_times_pressured", "times_pressured_pct"])
-        if tm_c and pr_c and pr_c == "times_pressured_pct":
+        pr_c = pick_col(pfr_def, ["times_pressured_pct", "pressure_pct"])
+        if tm_c and pr_c:
             pfr_dl = pd.to_numeric(pfr_def[pr_c], errors="coerce")
             if pfr_dl.notna().any():
                 if pfr_dl.mean() > 1.0:
                     pfr_dl = pfr_dl / 100.0
                 pfr_dl_s = pfr_def.assign(_p=pfr_dl).groupby(tm_c)["_p"].mean()
-                dl_press_gen = 0.55 * dl_press_gen + 0.45 * pfr_dl_s.reindex(dl_press_gen.index).fillna(dl_press_gen)
+                dl_press_gen = (
+                    0.55 * dl_press_gen
+                    + 0.45 * pfr_dl_s.reindex(dl_press_gen.index).fillna(dl_press_gen)
+                ).rename("dl_press_gen")
 
     # 6. Turnover Luck Regression
     inter = df["interception"].fillna(0.0) if "interception" in df.columns else 0.0
