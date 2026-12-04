@@ -621,14 +621,15 @@ def load_raw_nfl_data(season: int) -> dict:
             "passer_player_id", "passing_yards",
         ],
     )
-    sched = safe_load_df(
+        sched = safe_load_df(
         nfl.load_schedules,
         season,
         keep_cols=[
-            "season", "game_type", "week", "game_id", "home_team", "away_team",
-            "home_score", "away_score", "location", "roof", "gameday", "gametime",
-            "temp", "wind", "home_rest", "away_rest", "div_game",
-            "spread_line", "total_line", "home_moneyline", "away_moneyline",
+            "season", "game_type", "week", "game_id", "old_game_id", "referee",
+            "home_team", "away_team", "home_score", "away_score", "location",
+            "roof", "gameday", "gametime", "temp", "wind", "home_rest",
+            "away_rest", "div_game", "spread_line", "total_line",
+            "home_moneyline", "away_moneyline",
         ],
     )
     players = safe_load_df(
@@ -959,57 +960,15 @@ def build_colten_team_metrics(pbp: pd.DataFrame, pfr_pass: pd.DataFrame, pfr_def
 
     return stats, lg_epa, lg_pass, lg_rush, lg_rz, lg_plays
 
-def build_referee_tendencies(officials: pd.DataFrame, pbp: pd.DataFrame) -> tuple[dict, dict]:
-    """Returns game_id -> ref_name AND ref_name -> {pen_pg, dpi_pg, total_adj, pass_mult}."""
-    if officials.empty or pbp.empty:
-        return {}, {}
-    pos_c = pick_col(officials, ["off_pos", "position"])
-    name_c = pick_col(officials, ["name", "official_name"])
-    gid_c = pick_col(officials, ["game_id"])
-    if not (pos_c and name_c and gid_c):
-        return {}, {}
-
-    refs = officials[officials[pos_c].astype(str).str.upper().str.strip().isin(["REFEREE", "R"])].copy()
-    if refs.empty:
-        return {}, {}
-
-    game_to_ref = dict(zip(refs[gid_c].astype(str), refs[name_c].astype(str)))
-
-    pen_col = "penalty" if "penalty" in pbp.columns else None
-    ptype_col = "penalty_type" if "penalty_type" in pbp.columns else None
-    if not pen_col:
-        return game_to_ref, {}
-
-    p_df = pbp[pbp["season_type"] == "REG"].copy()
-    p_df["_pen"] = p_df[pen_col].fillna(0.0)
-    if ptype_col:
-        p_df["_dpi"] = p_df[ptype_col].fillna("").astype(str).str.contains("Defensive Pass Interference", case=False).astype(float)
-    else:
-        p_df["_dpi"] = 0.0
-
-    gm_pen = p_df.groupby("game_id", as_index=False).agg(pens=("_pen", "sum"), dpis=("_dpi", "sum"))
-    gm_pen["ref"] = gm_pen["game_id"].astype(str).map(game_to_ref)
-    gm_pen = gm_pen.dropna(subset=["ref"])
-    if gm_pen.empty:
-        return game_to_ref, {}
-
-    lg_pens = float(gm_pen["pens"].mean())
-    lg_dpis = float(gm_pen["dpis"].mean())
-
-    ref_stats = {}
-    for ref_name, grp in gm_pen.groupby("ref"):
-        if len(grp) < 2:
-            continue
-        pens_pg = float(grp["pens"].mean())
-        dpis_pg = float(grp["dpis"].mean())
-        # Flag-happy / high-DPI crews extend drives and lift scoring slightly
-        tot_adj = float(np.clip((pens_pg - lg_pens) * 0.22 + (dpis_pg - lg_dpis) * 0.65, -1.3, 1.3))
-        pass_mult = float(np.clip(1.0 + (dpis_pg - lg_dpis) * 0.025, 0.97, 1.04))
-        ref_stats[str(ref_name)] = {
-            "pen_pg": pens_pg, "dpi_pg": dpis_pg, "total_adj": tot_adj, "pass_mult": pass_mult,
-        }
-    return game_to_ref, ref_stats
 _REF_TTL_CACHE: dict[tuple[int, int], tuple[float, dict]] = {}
+
+_KNOWN_2026_REFS = [
+    "Carl Cheffers", "Bill Vinovich", "Alex Kemp", "Alex Moore",
+    "Craig Wrolstad", "Land Clark", "Clay Martin", "Shawn Hochuli",
+    "John Hussey", "Shawn Smith", "Ron Torbert", "Alan Eck",
+    "Scott Novak", "Brad Rogers", "Brad Allen", "Clete Blakeman",
+    "Adrian Hill", "Tra Blake",
+]
 
 _TEAM_NICKS_FALLBACK = {
     "ARI": "Cardinals", "ATL": "Falcons", "BAL": "Ravens", "BUF": "Bills",
@@ -1023,6 +982,116 @@ _TEAM_NICKS_FALLBACK = {
     "TEN": "Titans", "WAS": "Commanders", "WSH": "Commanders",
 }
 
+_TEAM_ALIASES = {
+    "LA": ["LA", "LAR"], "LAR": ["LAR", "LA"],
+    "WAS": ["WAS", "WSH"], "WSH": ["WSH", "WAS"],
+    "JAX": ["JAX", "JAC"], "JAC": ["JAC", "JAX"],
+}
+
+
+def build_referee_tendencies(
+    officials: pd.DataFrame,
+    pbp: pd.DataFrame,
+    sched: pd.DataFrame | None = None,
+) -> tuple[dict, dict]:
+    """Maps game_id -> head referee using schedules + officials (bridging old_game_id)."""
+    if pbp.empty:
+        return {}, {}
+
+    game_to_ref: dict[str, str] = {}
+    old_to_new: dict[str, str] = {}
+
+    # 1. Pull completed-game referees directly from schedules (exact game_id match)
+    if sched is not None and not sched.empty:
+        if "game_id" in sched.columns and "old_game_id" in sched.columns:
+            for gid, ogid in zip(sched["game_id"], sched["old_game_id"]):
+                if pd.notna(gid) and pd.notna(ogid):
+                    old_to_new[str(ogid).split(".")[0]] = str(gid)
+        if "game_id" in sched.columns and "referee" in sched.columns:
+            for gid, rname in zip(sched["game_id"], sched["referee"]):
+                if pd.notna(gid) and pd.notna(rname):
+                    rn = str(rname).strip()
+                    if rn and rn.lower() != "nan":
+                        game_to_ref[str(gid)] = rn
+
+    # 2. Supplement from load_officials (supporting both game_id and old_game_id)
+    if officials is not None and not officials.empty:
+        pos_c = pick_col(officials, ["off_pos", "position"])
+        name_c = pick_col(officials, ["official_name", "name"])
+        gid_c = pick_col(officials, ["game_id"])
+        if pos_c and name_c and gid_c:
+            refs = officials[
+                officials[pos_c].astype(str).str.upper().str.strip().isin(["REFEREE", "R"])
+            ]
+            for _, row in refs[[gid_c, name_c]].dropna().iterrows():
+                raw_id = str(row[gid_c]).split(".")[0]
+                mapped_id = old_to_new.get(raw_id, raw_id)
+                rn = str(row[name_c]).strip()
+                if rn and mapped_id not in game_to_ref:
+                    game_to_ref[mapped_id] = rn
+
+    if not game_to_ref or "penalty" not in pbp.columns:
+        return game_to_ref, {}
+
+    p_df = pbp[pbp["season_type"] == "REG"].copy()
+    p_df["_pen"] = p_df["penalty"].fillna(0.0)
+    if "penalty_type" in p_df.columns:
+        p_df["_dpi"] = (
+            p_df["penalty_type"]
+            .fillna("")
+            .astype(str)
+            .str.contains("Defensive Pass Interference", case=False)
+            .astype(float)
+        )
+    else:
+        p_df["_dpi"] = 0.0
+
+    gm_pen = p_df.groupby("game_id", as_index=False).agg(pens=("_pen", "sum"), dpis=("_dpi", "sum"))
+    gm_pen["ref"] = gm_pen["game_id"].astype(str).map(game_to_ref)
+    gm_pen = gm_pen.dropna(subset=["ref"])
+    if gm_pen.empty:
+        return game_to_ref, {}
+
+    lg_pens = float(gm_pen["pens"].mean())
+    lg_dpis = float(gm_pen["dpis"].mean())
+
+    ref_stats: dict[str, dict] = {}
+    for ref_name, grp in gm_pen.groupby("ref"):
+        if len(grp) < 2:
+            continue
+        pens_pg = float(grp["pens"].mean())
+        dpis_pg = float(grp["dpis"].mean())
+        tot_adj = float(np.clip((pens_pg - lg_pens) * 0.22 + (dpis_pg - lg_dpis) * 0.65, -1.3, 1.3))
+        pass_mult = float(np.clip(1.0 + (dpis_pg - lg_dpis) * 0.025, 0.97, 1.04))
+        ref_stats[str(ref_name)] = {
+            "pen_pg": pens_pg, "dpi_pg": dpis_pg, "total_adj": tot_adj, "pass_mult": pass_mult,
+        }
+    return game_to_ref, ref_stats
+
+
+def _http_get_text(url: str, timeout: float = 8.0) -> str:
+    hdrs = {
+        "User-Agent": (
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    }
+    try:
+        import requests
+        r = requests.get(url, headers=hdrs, timeout=timeout)
+        if r.status_code == 200 and r.text:
+            return r.text
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(url, headers=hdrs)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
 def fetch_pregame_refs(
     season: int,
     week: int,
@@ -1031,14 +1100,12 @@ def fetch_pregame_refs(
     ref_stats: dict,
     existing_map: dict,
 ) -> dict:
-    """Fills missing upcoming game_id -> referee assignments from Football Zebras."""
+    """Fills missing upcoming game_id -> referee assignments (NFL Observatory + Football Zebras)."""
     import html as _html
-    import urllib.parse
 
-    if week_games.empty or not ref_stats:
+    if week_games.empty:
         return {}
 
-    # Skip network call if every game in this week already has a referee
     missing_rows = [
         g for _, g in week_games.iterrows()
         if str(g.get("game_id", "")) not in existing_map
@@ -1052,63 +1119,69 @@ def fetch_pregame_refs(
     if cached and (now_ts - cached[0]) < 3600 and cached[1]:
         return cached[1]
 
-    hdrs = {"User-Agent": "Mozilla/5.0 (ColtenNFLModel/2.3)"}
-    html_blob = ""
+    known_refs = sorted(set(list(ref_stats.keys()) + _KNOWN_2026_REFS), key=len, reverse=True)
+    ref_canon = {r.lower(): r for r in known_refs}
 
-    # 1. Try Football Zebras WordPress REST API
-    q_str = urllib.parse.quote_plus(f"Week {week} referee assignments")
-    wp_url = f"https://www.footballzebras.com/wp-json/wp/v2/posts?search={q_str}&per_page=5"
-    posts, _ = _http_get_json(wp_url, headers=hdrs, timeout=7.0)
-    if isinstance(posts, list):
-        for p in posts:
-            title = _html.unescape(str((p.get("title") or {}).get("rendered", ""))).lower()
-            date_s = str(p.get("date", ""))
-            if f"week {week}" in title and "assignment" in title and str(season) in (date_s + title + str(p.get("slug", ""))):
-                html_blob = str((p.get("content") or {}).get("rendered", ""))
-                break
-
-    # 2. Fallback: Assignments RSS feed
-    if not html_blob:
-        try:
-            req = urllib.request.Request("https://www.footballzebras.com/category/assignments/feed/", headers=hdrs)
-            with urllib.request.urlopen(req, timeout=7.0) as resp:
-                rss = resp.read().decode("utf-8", errors="ignore")
-            m_link = re.search(
-                rf"<link>(https://www\.footballzebras\.com/[^<]*week-{week}-referee-assignments[^<]*)</link>",
-                rss,
-                flags=re.IGNORECASE,
-            )
-            if m_link:
-                req2 = urllib.request.Request(m_link.group(1), headers=hdrs)
-                with urllib.request.urlopen(req2, timeout=7.0) as resp2:
-                    html_blob = resp2.read().decode("utf-8", errors="ignore")
-        except Exception:
-            pass
-
-    if not html_blob:
-        return {}
-
-    # Strip tags into clean searchable text
-    plain = re.sub(r"<[^>]+>", " ", _html.unescape(html_blob))
-    plain = re.sub(r"\s+", " ", plain)
-    known_refs = sorted(ref_stats.keys(), key=len, reverse=True)
+    def match_from_text(plain: str, mode: str) -> dict[str, str]:
+        hits: dict[str, str] = {}
+        for g in missing_rows:
+            gid = str(g.get("game_id", ""))
+            away, home = str(g["away_team"]), str(g["home_team"])
+            if mode == "abbr":
+                a_opts = "|".join(_TEAM_ALIASES.get(away, [away]))
+                h_opts = "|".join(_TEAM_ALIASES.get(home, [home]))
+                pat = rf"\b(?:{a_opts})\s*(?:@|at|vs\.?)\s*(?:{h_opts})\b"
+            else:
+                a_nick = team_meta.get(away, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(away, away)
+                h_nick = team_meta.get(home, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(home, home)
+                pat = rf"{re.escape(a_nick)}\s+(?:at|@|vs\.?)\s+{re.escape(h_nick)}"
+            m = re.search(pat, plain, flags=re.IGNORECASE)
+            if not m:
+                continue
+            window = plain[m.end() : m.end() + 180].lower()
+            for r_low, r_proper in ref_canon.items():
+                if r_low in window:
+                    hits[gid] = r_proper
+                    break
+        return hits
 
     found: dict[str, str] = {}
-    for g in missing_rows:
-        gid = str(g.get("game_id", ""))
-        away, home = str(g["away_team"]), str(g["home_team"])
-        a_nick = team_meta.get(away, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(away, away)
-        h_nick = team_meta.get(home, {}).get("nick") or _TEAM_NICKS_FALLBACK.get(home, home)
 
-        pat = rf"{re.escape(a_nick)}\s+(?:at|@|vs\.?)\s+{re.escape(h_nick)}"
-        m = re.search(pat, plain, flags=re.IGNORECASE)
-        if not m:
-            continue
-        window = plain[m.end() : m.end() + 140].lower()
-        for rname in known_refs:
-            if rname.lower() in window:
-                found[gid] = rname
-                break
+    # 1. Primary: NFL Observatory (clean AWAY @ HOME table)
+    obs_html = _http_get_text("https://nflobservatory.com/assignments/", timeout=7.5)
+    if obs_html and f"week {week}" in obs_html.lower():
+        plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(obs_html)))
+        found.update(match_from_text(plain, "abbr"))
+
+    # 2. Backup: Direct Football Zebras Week URL (checks kickoff month & prior month)
+    if len(found) < len(missing_rows):
+        months = set()
+        for g in missing_rows:
+            gd = str(g.get("gameday", "") or "")
+            if len(gd) >= 7 and gd[4] == "-":
+                yr, mo = int(gd[:4]), int(gd[5:7])
+                months.add((yr, mo))
+                months.add((yr, mo - 1) if mo > 1 else (yr - 1, 12))
+        for yr, mo in sorted(months, reverse=True):
+            fz_url = f"https://www.footballzebras.com/{yr}/{mo:02d}/week-{week}-referee-assignments-{season}/"
+            fz_html = _http_get_text(fz_url, timeout=7.5)
+            if fz_html:
+                plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(fz_html)))
+                for k, v in match_from_text(plain, "nick").items():
+                    found.setdefault(k, v)
+                if len(found) >= len(missing_rows):
+                    break
+
+    # 3. Backup 2: Sharp Football Analysis weekly assignments table
+    if len(found) < len(missing_rows):
+        sfa_html = _http_get_text(
+            "https://www.sharpfootballanalysis.com/betting/nfl-referee-assignments-penalty-trends-betting-impact/",
+            timeout=7.5,
+        )
+        if sfa_html and f"week {week}" in sfa_html.lower():
+            plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", _html.unescape(sfa_html)))
+            for k, v in match_from_text(plain, "nick").items():
+                found.setdefault(k, v)
 
     if found:
         _REF_TTL_CACHE[cache_key] = (now_ts, found)
@@ -1492,7 +1565,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
     team_epa, lg_epa, lg_pass, lg_rush, lg_rz, lg_plays = build_colten_team_metrics(
         pbp, raw["pfr_pass"], raw["pfr_def"], weights
     )
-    game_to_ref, ref_stats = build_referee_tendencies(raw["officials"], pbp)
+        game_to_ref, ref_stats = build_referee_tendencies(raw["officials"], pbp, reg_sched)
     team_fd, rec_fd_games, qb_fd_yds = build_first_drive_metrics(pbp)
     active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, jersey_map, headshot_map, filter_status = (
         build_active_player_filters(raw["rosters"], raw["depth"], raw["injuries"], players)
