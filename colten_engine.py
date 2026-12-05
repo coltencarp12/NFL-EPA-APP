@@ -2950,26 +2950,23 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple, s
         "Rows": len(live_wx_raw),
         "Info": f"{len(live_wx_raw)}/{len(outdoor_queries)} outdoor games matched",
     })
-
     feed_health.append({
         "Feed": "Pre-Game Referee Assignments",
         "Status": "✅ LIVE" if pregame_refs or any(g["deep_dive"]["ref_name"] != "TBD" for g in games_list) else "⚠️ PENDING",
         "Rows": sum(1 for g in games_list if g["deep_dive"]["ref_name"] != "TBD"),
         "Info": _LAST_REF_NOTE or f"{len(ref_stats)} crews rated",
     })
-    
     feed_health.append({
         "Feed": "Live Game Lines (ESPN / DraftKings)",
         "Status": "✅ LIVE" if espn_odds_map else "ℹ️ SCHEDULE LINES",
         "Rows": len(espn_odds_map),
         "Info": f"{len(espn_odds_map)}/{len(games_list)} upcoming games synced" if espn_odds_map else "Using nflverse lines",
     })
-    
-     feed_health.append({
-     "Feed": "Live Injuries (ESPN Free API)",
-     "Status": "✅ LIVE" if espn_inj_map else "⚠️ FALLBACK",
-     "Rows": sum(len(v) for v in espn_inj_map.values()),
-     "Info": f"{len(swap_notes)} active starter swap(s)" if swap_notes else "Synced Out/IR/Doubtful",
+    feed_health.append({
+        "Feed": "Live Injuries (ESPN Free API)",
+        "Status": "✅ LIVE" if espn_inj_map else "⚠️ FALLBACK",
+        "Rows": sum(len(v) for v in espn_inj_map.values()),
+        "Info": f"{len(swap_notes)} active starter swap(s)" if swap_notes else "Synced Out/IR/Doubtful",
     })
 
     n_gm = len(games_list)
