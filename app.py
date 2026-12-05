@@ -304,20 +304,29 @@ active_weights = get_active_weights()
 w_tuple = weights_to_tuple(active_weights)
 is_custom_w = weights_are_custom(active_weights)
 
+if st.session_state.show_welcome:
+    render_welcome_home(enter_main_app, open_guide_page)
+    st.stop()
+
 with st.spinner("Running The Colten Model (SOS EPA + Weather + NGS + Rosters)..."):
-    if st.session_state.show_welcome:
-        render_welcome_home(enter_main_app, open_guide_page)
-        st.stop()
     all_weeks, default_week = get_season_weeks(SEASON)
     if "selected_week" not in st.session_state or st.session_state.selected_week not in all_weeks:
         st.session_state.selected_week = default_week
-swaps_tuple = tuple(
-    sorted(
-        (v["team"], v["out_pid"], v["in_pid"], round(float(v["scale"]), 2))
-        for v in st.session_state.player_swaps.values()
+    if "weights" in st.session_state and isinstance(st.session_state.weights, dict):
+        _w_dict = {k: st.session_state.weights.get(k, DEFAULT_WEIGHTS[k]) for k in WEIGHT_KEYS}
+    else:
+        _w_dict = {
+            k: st.session_state.get(f"w_{k}", st.session_state.get(f"wt_{k}", DEFAULT_WEIGHTS[k]))
+            for k in WEIGHT_KEYS
+        }
+    weights_tuple = weights_to_tuple(_w_dict)
+    swaps_tuple = tuple(
+        sorted(
+            (v["team"], v["out_pid"], v["in_pid"], round(float(v["scale"]), 2))
+            for v in st.session_state.player_swaps.values()
+        )
     )
-)
-bundle = compute_week_bundle(SEASON, st.session_state.selected_week, weights_tuple, swaps_tuple)
+    bundle = compute_week_bundle(SEASON, st.session_state.selected_week, weights_tuple, swaps_tuple)
 
 team_meta = bundle["team_meta"]
 games_list = bundle["games_list"]
