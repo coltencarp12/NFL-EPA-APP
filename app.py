@@ -73,6 +73,8 @@ for k, default_val in [
     ("line_reset_ver", 0),
     ("show_welcome", True),
     ("tour_step", 0),
+    ("player_swaps", {}),
+
 ]:
     if k not in st.session_state:
         st.session_state[k] = default_val
@@ -167,6 +169,91 @@ def reset_custom_lines():
         if sleg.get("prop_meta"):
             st.session_state.slip[lid] = reprice_prop_leg(sleg, sleg["prop_meta"]["est_line"])
 
+def apply_player_swap(team: str, pos: str, out_pid: str, out_name: str, in_pid: str, in_name: str, scale: float):
+    skey = f"{team}_{pos}_{out_pid or in_pid}"
+    st.session_state.player_swaps[skey] = {
+        "team": team, "pos": pos, "out_pid": out_pid, "out_name": out_name,
+        "in_pid": in_pid, "in_name": in_name, "scale": float(scale),
+    }
+
+def remove_player_swap(skey: str):
+    st.session_state.player_swaps.pop(skey, None)
+
+def clear_all_swaps():
+    st.session_state.player_swaps = {}
+
+def render_swap_control_panel(bundle: dict, default_teams: list[str], prefix: str):
+    swap_notes = bundle.get("swap_notes", [])
+    team_rosters = bundle.get("team_rosters", {})
+
+    # Show active automatic & manual swaps banner
+    if swap_notes:
+        parts = []
+        for sn in swap_notes:
+            tag = "Auto Injury" if sn["source"] == "Auto ESPN Injury" else "Manual"
+            est = f" • {int(round(sn['scale']*100))}% role" if sn["synthesized"] else ""
+            parts.append(f"**{sn['team']} ({sn['pos']}):** {sn['out_name']} → **{sn['in_name']}** ({tag}{est})")
+        st.info("🔁 **Active Starter Swaps:** " + "  |  ".join(parts))
+
+    if not team_rosters:
+        return
+
+    with st.expander("🔁 Swap Starter / Backup (Injury or Lineup Override)", expanded=False):
+        st.caption(
+            "ESPN's free injury feed automatically excludes Out/IR/Doubtful players and promotes QB2. "
+            "Use this panel anytime for late scratches or manual swaps at **QB, RB, WR, or TE**."
+        )
+        all_tms = sorted(team_rosters.keys())
+        prioritized = [t for t in default_teams if t in team_rosters] + [t for t in all_tms if t not in default_teams]
+
+        sc1, sc2 = st.columns([1.2, 1.0])
+        with sc1:
+            sel_tm = st.selectbox("Team", options=prioritized, key=f"sw_tm_{prefix}")
+        with sc2:
+            sel_pos = st.selectbox("Position", options=["QB", "RB", "WR", "TE"], key=f"sw_pos_{prefix}")
+
+        pos_players = [p for p in team_rosters.get(sel_tm, []) if p["pos"] == sel_pos]
+        if len(pos_players) < 2:
+            st.caption(f"Only {len(pos_players)} active {sel_pos} found on {sel_tm}'s roster.")
+        else:
+            p_labels = {p["pid"]: f"{p['player']} (#{p['jersey']})" if p["jersey"] else p["player"] for p in pos_players}
+            pids = [p["pid"] for p in pos_players]
+
+            sc3, sc4 = st.columns(2)
+            with sc3:
+                out_pid = st.selectbox("Player Going Out", options=pids, format_func=lambda x: p_labels[x], key=f"sw_out_{prefix}_{sel_tm}_{sel_pos}")
+            with sc4:
+                in_opts = [p for p in pids if p != out_pid]
+                in_pid = st.selectbox("Replacement Coming In", options=in_opts, format_func=lambda x: p_labels[x], key=f"sw_in_{prefix}_{sel_tm}_{sel_pos}")
+
+            scale_pct = st.slider(
+                "Backup Role Strength (if replacement has < 2 games in 2026)",
+                min_value=65, max_value=110, value=88, step=1, format="%d%%",
+                help="Controls what % of the starter's workload/efficiency the backup inherits when they have little 2026 data (88% is typical for a QB2 like Spencer Rattler).",
+                key=f"sw_sc_{prefix}_{sel_tm}_{sel_pos}",
+            )
+
+            out_nm = next((p["player"] for p in pos_players if p["pid"] == out_pid), out_pid)
+            in_nm = next((p["player"] for p in pos_players if p["pid"] == in_pid), in_pid)
+            st.button(
+                f"🔁 Swap {out_nm} → {in_nm}",
+                key=f"sw_go_{prefix}_{sel_tm}_{sel_pos}",
+                type="primary",
+                use_container_width=True,
+                on_click=apply_player_swap,
+                args=(sel_tm, sel_pos, out_pid, out_nm, in_pid, in_nm, scale_pct / 100.0),
+            )
+
+        if st.session_state.player_swaps:
+            st.markdown("**Your Manual Swaps:**")
+            for skey, sv in list(st.session_state.player_swaps.items()):
+                rc1, rc2 = st.columns([3.5, 1.0])
+                with rc1:
+                    st.caption(f"🔁 **{sv['team']} {sv['pos']}:** {sv['out_name']} → **{sv['in_name']}** ({int(round(sv['scale']*100))}% role)")
+                with rc2:
+                    st.button("✕ Undo", key=f"sw_rm_{prefix}_{skey}", use_container_width=True, on_click=remove_player_swap, args=(skey,))
+            st.button("↺ Clear All Manual Swaps", key=f"sw_clr_{prefix}", use_container_width=True, on_click=clear_all_swaps)
+
 def render_custom_lines_bar(prefix: str):
     n_cust = len(st.session_state.custom_lines)
     if n_cust == 0:
@@ -224,7 +311,13 @@ with st.spinner("Running The Colten Model (SOS EPA + Weather + NGS + Rosters)...
     all_weeks, default_week = get_season_weeks(SEASON)
     if "selected_week" not in st.session_state or st.session_state.selected_week not in all_weeks:
         st.session_state.selected_week = default_week
-    bundle = compute_week_bundle(SEASON, st.session_state.selected_week, w_tuple)
+swaps_tuple = tuple(
+    sorted(
+        (v["team"], v["out_pid"], v["in_pid"], round(float(v["scale"]), 2))
+        for v in st.session_state.player_swaps.values()
+    )
+)
+bundle = compute_week_bundle(SEASON, st.session_state.selected_week, weights_tuple, swaps_tuple)
 
 team_meta = bundle["team_meta"]
 games_list = bundle["games_list"]
@@ -270,6 +363,8 @@ if is_custom_w:
 
 def force_refresh_weather():
     import colten_engine
+    if hasattr(colten_engine, "_ESPN_INJ_CACHE"):
+        colten_engine._ESPN_INJ_CACHE = (0.0, {})
     if hasattr(colten_engine, "_WX_TTL_CACHE"):
         colten_engine._WX_TTL_CACHE.clear()
     if hasattr(colten_engine, "_REF_TTL_CACHE"):
@@ -420,6 +515,7 @@ elif active_view == "🎯 Props":
     else:
         render_hidden_players_bar(st.session_state.hidden_players, "props", unhide_player, unhide_all_players)
         render_custom_lines_bar("props")
+        render_swap_control_panel(bundle, [prop_game_obj["away"], prop_game_obj["home"]], "props")
 
         top_r1, top_r2 = st.columns([2.1, 1.5])
         with top_r1:
@@ -754,6 +850,7 @@ elif active_view == "⚡ Parlays":
     st.markdown("### ⚡ Colten Model Parlay Studio")
     render_hidden_players_bar(st.session_state.hidden_players, "parlays", unhide_player, unhide_all_players)
     render_custom_lines_bar("parlays")
+    render_swap_control_panel(bundle, [], "parlays")
 
     st.segmented_control(
         "Parlay Scope",
