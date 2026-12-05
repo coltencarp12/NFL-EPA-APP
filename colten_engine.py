@@ -272,6 +272,309 @@ def fetch_espn_live_game_odds(week: int) -> dict:
     if out:
         _ESPN_ODDS_CACHE[int(week)] = (now_ts, out)
     return out
+    
+_ESPN_INJ_CACHE: tuple[float, dict] = (0.0, {})
+
+_ESPN_TEAM_NAME_TO_ABBR = {
+    "arizona cardinals": "ARI", "atlanta falcons": "ATL", "baltimore ravens": "BAL",
+    "buffalo bills": "BUF", "carolina panthers": "CAR", "chicago bears": "CHI",
+    "cincinnati bengals": "CIN", "cleveland browns": "CLE", "dallas cowboys": "DAL",
+    "denver broncos": "DEN", "detroit lions": "DET", "green bay packers": "GB",
+    "houston texans": "HOU", "indianapolis colts": "IND", "jacksonville jaguars": "JAX",
+    "kansas city chiefs": "KC", "las vegas raiders": "LV", "los angeles chargers": "LAC",
+    "los angeles rams": "LA", "miami dolphins": "MIA", "minnesota vikings": "MIN",
+    "new england patriots": "NE", "new orleans saints": "NO", "new york giants": "NYG",
+    "new york jets": "NYJ", "philadelphia eagles": "PHI", "pittsburgh steelers": "PIT",
+    "san francisco 49ers": "SF", "seattle seahawks": "SEA", "tampa bay buccaneers": "TB",
+    "tennessee titans": "TEN", "washington commanders": "WAS",
+}
+
+_FALLBACK_STARTER_STATS = {
+    "QB": {"passing_yards": 212.0, "passing_tds": 1.25, "completions": 19.5, "attempts": 31.5, "rushing_yards": 18.0, "carries": 3.5, "rushing_tds": 0.15},
+    "RB": {"rushing_yards": 58.0, "carries": 14.0, "rushing_tds": 0.45, "receptions": 2.4, "receiving_yards": 18.0, "targets": 3.2, "receiving_tds": 0.08},
+    "WR": {"receptions": 4.2, "receiving_yards": 54.0, "targets": 6.6, "receiving_tds": 0.32, "rushing_yards": 2.0, "carries": 0.2},
+    "TE": {"receptions": 3.5, "receiving_yards": 38.0, "targets": 5.0, "receiving_tds": 0.28},
+}
+
+
+def _norm_player_name(name: str) -> str:
+    s = re.sub(r"[^a-z0-9\s]", "", str(name or "").lower())
+    parts = [p for p in s.split() if p not in ("jr", "sr", "ii", "iii", "iv", "v")]
+    return " ".join(parts)
+
+
+def fetch_espn_live_injuries() -> dict:
+    """Free live NFL Out/IR/Doubtful injury feed from ESPN public Site API (no key required)."""
+    global _ESPN_INJ_CACHE
+    now_ts = time.time()
+    if _ESPN_INJ_CACHE[1] and (now_ts - _ESPN_INJ_CACHE[0]) < 900:
+        return _ESPN_INJ_CACHE[1]
+
+    url = "https://site.api.espn.com/apis/site/v2/sports/football/nfl/injuries"
+    data, _ = _http_get_json(url, timeout=7.5)
+    if not isinstance(data, dict):
+        return {}
+
+    out_statuses = ("out", "injured reserve", "doubtful", "suspended", "pup", "nfi", "inactive")
+    by_team: dict[str, dict[str, str]] = {}
+
+    for grp in data.get("injuries", []):
+        tm_obj = grp.get("team") or {}
+        ab = str(tm_obj.get("abbreviation", "")).upper()
+        if not ab:
+            disp = str(grp.get("displayName") or tm_obj.get("displayName") or "").strip().lower()
+            ab = _ESPN_TEAM_NAME_TO_ABBR.get(disp, "")
+        ab = _ESPN_TO_NFL.get(ab, ab)
+        if not ab:
+            continue
+
+        for inj in grp.get("injuries", []):
+            status = str(inj.get("status", "")).strip()
+            st_low = status.lower()
+            if not any(tag in st_low for tag in out_statuses):
+                continue
+            ath = inj.get("athlete") or {}
+            pname = str(ath.get("displayName") or ath.get("fullName") or "").strip()
+            norm = _norm_player_name(pname)
+            if norm:
+                by_team.setdefault(ab, {})[norm] = status
+
+    if by_team:
+        _ESPN_INJ_CACHE = (now_ts, by_team)
+    return by_team
+
+
+def build_team_rosters_lookup(rosters_df: pd.DataFrame, players_df: pd.DataFrame) -> dict:
+    """Builds {team: [ {pid, player, pos, jersey, headshot}, ... ]} for QB/RB/WR/TE swap pickers."""
+    out: dict[str, dict[str, dict]] = {}
+    valid_pos = {"QB", "RB", "WR", "TE"}
+
+    if rosters_df is not None and not rosters_df.empty:
+        pid_c = pick_col(rosters_df, ["gsis_id", "player_id"])
+        nm_c = pick_col(rosters_df, ["full_name", "player_name", "football_name"])
+        tm_c = pick_col(rosters_df, ["team", "recent_team"])
+        pos_c = pick_col(rosters_df, ["position", "depth_chart_position"])
+        j_c = pick_col(rosters_df, ["jersey_number"])
+        hs_c = pick_col(rosters_df, ["headshot_url"])
+        if pid_c and nm_c and tm_c and pos_c:
+            for _, r in rosters_df.iterrows():
+                pos = str(r.get(pos_c, "")).upper().strip()
+                if pos not in valid_pos:
+                    continue
+                pid = str(r.get(pid_c, "")).strip()
+                tm = _ESPN_TO_NFL.get(str(r.get(tm_c, "")).upper().strip(), str(r.get(tm_c, "")).upper().strip())
+                nm = str(r.get(nm_c, "")).strip()
+                if not (pid and tm and nm and pid != "nan"):
+                    continue
+                out.setdefault(tm, {})[pid] = {
+                    "pid": pid,
+                    "player": nm,
+                    "pos": pos,
+                    "jersey": str(r.get(j_c, "")).split(".")[0] if j_c and pd.notna(r.get(j_c)) else "",
+                    "headshot": str(r.get(hs_c, "")) if hs_c and pd.notna(r.get(hs_c)) else "",
+                }
+
+    # Ensure anyone with 2026 game stats is also present
+    if players_df is not None and not players_df.empty:
+        pid_c = pick_col(players_df, ["player_id", "gsis_id"])
+        nm_c = pick_col(players_df, ["player_display_name", "player_name"])
+        tm_c = pick_col(players_df, ["recent_team", "team"])
+        pos_c = pick_col(players_df, ["position"])
+        if pid_c and nm_c and tm_c and pos_c:
+            for _, r in players_df.drop_duplicates(subset=[pid_c], keep="last").iterrows():
+                pos = str(r.get(pos_c, "")).upper().strip()
+                if pos not in valid_pos:
+                    continue
+                pid = str(r.get(pid_c, "")).strip()
+                tm = _ESPN_TO_NFL.get(str(r.get(tm_c, "")).upper().strip(), str(r.get(tm_c, "")).upper().strip())
+                nm = str(r.get(nm_c, "")).strip()
+                if pid and tm and nm and pid not in out.get(tm, {}):
+                    out.setdefault(tm, {})[pid] = {
+                        "pid": pid, "player": nm, "pos": pos, "jersey": "", "headshot": "",
+                    }
+
+    pos_ord = {"QB": 0, "RB": 1, "WR": 2, "TE": 3}
+    return {
+        tm: sorted(pmap.values(), key=lambda x: (pos_ord.get(x["pos"], 9), x["player"]))
+        for tm, pmap in out.items()
+    }
+
+
+def apply_live_injuries_and_swaps(
+    players_df: pd.DataFrame,
+    rosters_df: pd.DataFrame,
+    depth_df: pd.DataFrame,
+    ruled_out_ids: set,
+    qb1_by_team: dict,
+    active_team_map: dict,
+    swaps_tuple: tuple,
+    selected_week: int,
+) -> tuple[pd.DataFrame, dict, set, list[dict], dict, dict]:
+    """
+    1. Applies free live ESPN Out/IR/Doubtful injuries.
+    2. Auto-promotes healthy QB2 if a team's QB1 is ruled out.
+    3. Applies manual user swaps (QB/RB/WR/TE) and synthesizes starter-scaled baseline rows
+       for backups with < 2 games played in 2026 (e.g., Spencer Rattler).
+    """
+    ruled_out = set(ruled_out_ids or set())
+    qb1_map = dict(qb1_by_team or {})
+    team_rosters = build_team_rosters_lookup(rosters_df, players_df)
+    espn_inj = fetch_espn_live_injuries()
+    swap_notes: list[dict] = []
+
+    # Fast lookup: (team, pid) -> info AND (team, norm_name) -> pid
+    by_tm_pid: dict[tuple[str, str], dict] = {}
+    by_tm_name: dict[tuple[str, str], str] = {}
+    for tm, plist in team_rosters.items():
+        for p in plist:
+            by_tm_pid[(tm, p["pid"])] = p
+            by_tm_name[(tm, _norm_player_name(p["player"]))] = p["pid"]
+
+    # 1. Mark ESPN Out/Doubtful/IR players as ruled out
+    for tm, name_map in espn_inj.items():
+        for norm_nm in name_map:
+            pid = by_tm_name.get((tm, norm_nm))
+            if pid:
+                ruled_out.add(pid)
+
+    # 2. Collect all swaps (manual first so they always take precedence)
+    applied_pairs: list[tuple[str, str, str, float, str]] = []
+    manual_teams_qb = set()
+    for item in (swaps_tuple or ()):
+        if len(item) >= 4:
+            tm, out_pid, in_pid, scale = str(item[0]), str(item[1]), str(item[2]), float(item[3])
+            applied_pairs.append((tm, out_pid, in_pid, scale, "Manual Swap"))
+            in_meta = by_tm_pid.get((tm, in_pid), {})
+            if in_meta.get("pos") == "QB" or qb1_map.get(tm) == out_pid:
+                manual_teams_qb.add(tm)
+
+    # 3. Auto-promote healthy QB2 when QB1 is ruled out (e.g., Tyler Shough -> Spencer Rattler)
+    for tm, cur_qb1 in list(qb1_map.items()):
+        if tm in manual_teams_qb or cur_qb1 not in ruled_out:
+            continue
+        # Look for next healthy QB on depth chart, then active roster
+        cand_qb2 = None
+        if depth_df is not None and not depth_df.empty:
+            tm_c = pick_col(depth_df, ["club_code", "team"])
+            pos_c = pick_col(depth_df, ["depth_position", "position"])
+            pid_c = pick_col(depth_df, ["gsis_id", "player_id"])
+            rk_c = pick_col(depth_df, ["depth_team", "pos_rank"])
+            if tm_c and pos_c and pid_c:
+                sub = depth_df[
+                    (depth_df[tm_c].astype(str).str.upper() == tm)
+                    & (depth_df[pos_c].astype(str).str.upper() == "QB")
+                ].copy()
+                if rk_c and not sub.empty:
+                    sub["_rk"] = pd.to_numeric(sub[rk_c], errors="coerce").fillna(99)
+                    sub = sub.sort_values("_rk")
+                for pid_val in sub[pid_c].dropna().astype(str):
+                    if pid_val != cur_qb1 and pid_val not in ruled_out:
+                        cand_qb2 = pid_val
+                        break
+        if not cand_qb2:
+            for p in team_rosters.get(tm, []):
+                if p["pos"] == "QB" and p["pid"] != cur_qb1 and p["pid"] not in ruled_out:
+                    cand_qb2 = p["pid"]
+                    break
+        if cand_qb2:
+            applied_pairs.append((tm, cur_qb1, cand_qb2, 0.88, "Auto ESPN Injury"))
+
+    # 4. Execute swaps & synthesize starter-scaled rows for low-sample backups
+    p_df = players_df.copy() if players_df is not None and not players_df.empty else pd.DataFrame()
+    pid_col = pick_col(p_df, ["player_id", "gsis_id"]) if not p_df.empty else None
+    nm_col = pick_col(p_df, ["player_display_name", "player_name"]) if not p_df.empty else None
+    tm_col = pick_col(p_df, ["recent_team", "team"]) if not p_df.empty else None
+    pos_col = pick_col(p_df, ["position"]) if not p_df.empty else None
+    wk_col = pick_col(p_df, ["week"]) if not p_df.empty else None
+
+    synth_frames: list[pd.DataFrame] = []
+    skip_scale = {"season", "week", "jersey_number"}
+
+    for tm, out_pid, in_pid, scale, source in applied_pairs:
+        if out_pid:
+            ruled_out.add(out_pid)
+        ruled_out.discard(in_pid)
+        active_team_map[in_pid] = tm
+
+        in_info = by_tm_pid.get((tm, in_pid), {"pid": in_pid, "player": in_pid, "pos": "QB"})
+        out_info = by_tm_pid.get((tm, out_pid), {"pid": out_pid, "player": out_pid or "Starter", "pos": in_info["pos"]})
+        if in_info["pos"] == "QB" or qb1_map.get(tm) == out_pid:
+            qb1_map[tm] = in_pid
+
+        used_synth = False
+        if not p_df.empty and pid_col:
+            prior_mask = (p_df[pid_col].astype(str) == in_pid)
+            if wk_col:
+                prior_mask = prior_mask & (pd.to_numeric(p_df[wk_col], errors="coerce") < selected_week)
+            n_games = int(prior_mask.sum())
+
+            if n_games < 2:
+                used_synth = True
+                # Prefer cloning the replaced starter's recent rows scaled by role_scale
+                template = pd.DataFrame()
+                if out_pid:
+                    out_mask = (p_df[pid_col].astype(str) == out_pid)
+                    if wk_col:
+                        out_mask = out_mask & (pd.to_numeric(p_df[wk_col], errors="coerce") < selected_week)
+                    template = p_df[out_mask].tail(4).copy()
+
+                if not template.empty:
+                    num_cols = [c for c in template.select_dtypes(include=["number"]).columns if c not in skip_scale]
+                    for c in num_cols:
+                        template[c] = (pd.to_numeric(template[c], errors="coerce").fillna(0.0) * scale).astype("float32")
+                    template[pid_col] = in_pid
+                    if nm_col:
+                        template[nm_col] = in_info["player"]
+                    if "player_name" in template.columns:
+                        template["player_name"] = in_info["player"]
+                    if tm_col:
+                        template[tm_col] = tm
+                    if pos_col:
+                        template[pos_col] = in_info["pos"]
+                    synth_frames.append(template)
+                else:
+                    # Fallback league starter baseline if replaced player also had 0 rows
+                    base_stats = _FALLBACK_STARTER_STATS.get(in_info["pos"], _FALLBACK_STARTER_STATS["WR"])
+                    w1 = max(1, selected_week - 2)
+                    w2 = max(1, selected_week - 1)
+                    rows = []
+                    for wk_v in (w1, w2):
+                        row = {c: np.nan for c in p_df.columns}
+                        row[pid_col] = in_pid
+                        if nm_col:
+                            row[nm_col] = in_info["player"]
+                        if "player_name" in p_df.columns:
+                            row["player_name"] = in_info["player"]
+                        if tm_col:
+                            row[tm_col] = tm
+                        if pos_col:
+                            row[pos_col] = in_info["pos"]
+                        if wk_col:
+                            row[wk_col] = wk_v
+                        if "season_type" in p_df.columns:
+                            row["season_type"] = "REG"
+                        for k_stat, v_stat in base_stats.items():
+                            if k_stat in p_df.columns:
+                                row[k_stat] = float(v_stat * scale)
+                        rows.append(row)
+                    synth_frames.append(pd.DataFrame(rows))
+
+        swap_notes.append({
+            "team": tm,
+            "pos": in_info["pos"],
+            "out_pid": out_pid,
+            "out_name": out_info["player"],
+            "in_pid": in_pid,
+            "in_name": in_info["player"],
+            "scale": scale,
+            "source": source,
+            "synthesized": used_synth,
+        })
+
+    if synth_frames and not p_df.empty:
+        p_df = pd.concat([p_df] + synth_frames, ignore_index=True)
+
+    return p_df, qb1_map, ruled_out, swap_notes, team_rosters, espn_inj
 
 def prob_to_american(p: float) -> int:
     p = min(max(p, 0.002), 0.995)
@@ -1804,7 +2107,7 @@ def score_single_game(
     }
 
 @st.cache_data(ttl=3600, max_entries=2, show_spinner=False)
-def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -> dict:
+def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple, swaps_tuple: tuple = ()) -> dict:
     weights = tuple_to_weights(weights_tuple)
     raw = load_raw_nfl_data(season)
     pbp, sched, players = raw["pbp"], raw["sched"], raw["players"]
@@ -1822,6 +2125,16 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
     team_fd, rec_fd_games, qb_fd_yds = build_first_drive_metrics(pbp)
     active_team_map, ruled_out_ids, qb1_by_team, depth_rank_map, jersey_map, headshot_map, filter_status = (
         build_active_player_filters(raw["rosters"], raw["depth"], raw["injuries"], players)
+    )
+    players, qb1_by_team, ruled_out_ids, swap_notes, team_rosters, espn_inj_map = apply_live_injuries_and_swaps(
+        players,
+        raw.get("rosters", pd.DataFrame()),
+        raw.get("depth", pd.DataFrame()),
+        ruled_out_ids,
+        qb1_by_team,
+        active_team_map,
+        swaps_tuple,
+        selected_week,
     )
     snap_signals, ngs_signals, opp_signals, adv_tags = build_player_advanced_signals(raw)
 
@@ -2651,6 +2964,13 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
         "Rows": len(espn_odds_map),
         "Info": f"{len(espn_odds_map)}/{len(games_list)} upcoming games synced" if espn_odds_map else "Using nflverse lines",
     })
+    
+     feed_health.append({
+     "Feed": "Live Injuries (ESPN Free API)",
+     "Status": "✅ LIVE" if espn_inj_map else "⚠️ FALLBACK",
+     "Rows": sum(len(v) for v in espn_inj_map.values()),
+     "Info": f"{len(swap_notes)} active starter swap(s)" if swap_notes else "Synced Out/IR/Doubtful",
+    })
 
     n_gm = len(games_list)
     def _audit_row(name: str, vals: list[float], unit: str = "pts", extra: str = "") -> dict:
@@ -2692,5 +3012,7 @@ def compute_week_bundle(season: int, selected_week: int, weights_tuple: tuple) -
         "player_legs_by_team": player_legs_by_team,
         "feed_health": feed_health,
         "param_audit": param_audit,
+        "team_rosters": team_rosters,
+        "swap_notes": swap_notes,
         "filter_note": " + ".join(filter_status + adv_tags + [wx_tag]),
     }
