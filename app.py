@@ -524,7 +524,7 @@ elif active_view == "🎯 Props":
     else:
         render_hidden_players_bar(st.session_state.hidden_players, "props", unhide_player, unhide_all_players)
         render_custom_lines_bar("props")
-        render_swap_control_panel(bundle, [prop_game_obj["away"], prop_game_obj["home"]], "props")
+        render_swap_control_panel(bundle, [], "props")
 
         top_r1, top_r2 = st.columns([2.1, 1.5])
         with top_r1:
