@@ -27,6 +27,8 @@ from colten_parlays import (
     compute_kelly_sizing,
     run_walkforward_backtest,
     apply_custom_lines_to_pool,
+    filter_parlay_pool,
+    enforce_sgp_rules_on_studio,
 )
 from colten_ui import (
     inject_sportsbook_css,
@@ -74,6 +76,8 @@ for k, default_val in [
     ("show_welcome", True),
     ("tour_step", 0),
     ("player_swaps", {}),
+    ("excluded_legs", {}),
+    ("fd_sgp_rules", True),
 
 ]:
     if k not in st.session_state:
@@ -264,28 +268,85 @@ def render_custom_lines_bar(prefix: str):
     with c2:
         st.button("↺ Reset Lines", key=f"{prefix}_rst_lines", use_container_width=True, on_click=reset_custom_lines)
 
-def render_parlay_line_tuner(legs: list[dict], prefix: str):
-    prop_legs = [l for l in legs if l.get("prop_meta")]
-    if not prop_legs:
+def exclude_parlay_leg(ckey: str, label: str):
+    st.session_state.excluded_legs[ckey] = label
+
+def restore_parlay_leg(ckey: str):
+    st.session_state.excluded_legs.pop(ckey, None)
+
+def restore_all_excluded_legs():
+    st.session_state.excluded_legs = {}
+
+def render_excluded_legs_bar(prefix: str):
+    excl = st.session_state.excluded_legs
+    if not excl:
         return
+    c1, c2 = st.columns([3.0, 1.4])
+    with c1:
+        st.warning(f"🚫 **{len(excl)} leg{'s' if len(excl) > 1 else ''} swapped out** — parlays automatically picked replacements.")
+    with c2:
+        st.button("↺ Restore All", key=f"{prefix}_rst_excl", use_container_width=True, on_click=restore_all_excluded_legs)
+    with st.expander(f"View / Restore Excluded Legs ({len(excl)})", expanded=False):
+        for idx, (ckey, lbl) in enumerate(list(excl.items())):
+            rc1, rc2 = st.columns([3.4, 1.0])
+            with rc1:
+                st.caption(f"🚫 {lbl}")
+            with rc2:
+                st.button("↩ Undo", key=f"{prefix}_unex_{idx}_{ckey}", use_container_width=True, on_click=restore_parlay_leg, args=(ckey,))
+
+def render_parlay_line_tuner(legs: list[dict], prefix: str):
+    if not legs:
+        return
+    allow_swap = (prefix != "slip")
+    prop_legs = [l for l in legs if l.get("prop_meta")]
+    if not allow_swap and not prop_legs:
+        return
+
     ver = st.session_state.line_reset_ver
-    with st.expander(f"🎚️ Tune Prop Lines to Match DK/FD ({len(prop_legs)} legs)", expanded=False):
-        st.caption("Slide any line to match DraftKings or FanDuel — Hit % and Fair Odds update immediately.")
-        seen = set()
-        for leg in prop_legs:
-            ckey = leg["conflict_key"]
-            if ckey in seen:
-                continue
-            seen.add(ckey)
-            meta = leg["prop_meta"]
-            cur_val = float(st.session_state.custom_lines.get(ckey, meta["est_line"]))
-            lo, hi, step = prop_slider_bounds(meta, cur_val)
-            wkey = f"tun_{prefix}_{ckey}_v{ver}"
-            st.slider(
-                f"{meta['player']} • {meta['prop_label']} (Colten Proj: {meta['proj']:.1f})",
-                min_value=lo, max_value=hi, value=cur_val, step=step,
-                key=wkey, on_change=on_line_slider_change, args=(ckey, wkey),
-            )
+    exp_title = (
+        f"🎚️ Tune Lines & Swap Legs ({len(legs)} legs)"
+        if allow_swap
+        else f"🎚️ Tune Prop Lines to Match DK/FD ({len(prop_legs)} legs)"
+    )
+    with st.expander(exp_title, expanded=False):
+        if allow_swap:
+            st.caption("Slide any prop line to match DK/FD, or tap **✕ Swap** on any leg to remove it and auto-pick a replacement.")
+        else:
+            st.caption("Slide any line to match DraftKings or FanDuel — Hit % and Fair Odds update immediately.")
+
+        seen_sl = set()
+        items = legs if allow_swap else prop_legs
+        for idx, leg in enumerate(items):
+            ckey = leg.get("conflict_key", leg.get("id", f"leg_{idx}"))
+            meta = leg.get("prop_meta")
+
+            if allow_swap:
+                lc1, lc2 = st.columns([3.3, 1.1])
+                with lc1:
+                    st.markdown(
+                        f"<div style='font-size:0.84rem; font-weight:700; color:#F8FAFC; line-height:1.25;'>{html.escape(str(leg.get('label', '')))}</div>"
+                        f"<div style='font-size:0.74rem; color:#94A3B8;'>{html.escape(str(leg.get('game', '')))} • {float(leg.get('model_prob', 0.0))*100:.0f}% model</div>",
+                        unsafe_allow_html=True,
+                    )
+                with lc2:
+                    st.button(
+                        "✕ Swap",
+                        key=f"swp_{prefix}_{idx}_{ckey}",
+                        use_container_width=True,
+                        on_click=exclude_parlay_leg,
+                        args=(ckey, str(leg.get("label", ckey))),
+                    )
+
+            if meta and ckey not in seen_sl:
+                seen_sl.add(ckey)
+                cur_val = float(st.session_state.custom_lines.get(ckey, meta["est_line"]))
+                lo, hi, step = prop_slider_bounds(meta, cur_val)
+                wkey = f"tun_{prefix}_{ckey}_v{ver}"
+                st.slider(
+                    f"🎚️ {meta['player']} • {meta['prop_label']} (Proj: {meta['proj']:.1f})",
+                    min_value=lo, max_value=hi, value=cur_val, step=step,
+                    key=wkey, on_change=on_line_slider_change, args=(ckey, wkey),
+                )
 
 def safe_metric(label: str, value: str, delta: str | None = None, spark: list | None = None):
     """Uses native metric sparklines when supported by the installed Streamlit version."""
@@ -860,7 +921,11 @@ elif active_view == "⚡ Parlays":
     render_hidden_players_bar(st.session_state.hidden_players, "parlays", unhide_player, unhide_all_players)
     render_custom_lines_bar("parlays")
     render_swap_control_panel(bundle, [], "parlays")
-
+    render_excluded_legs_bar("parlays")
+    st.toggle(
+        "🛡️ FanDuel SGP Rules (Keep Carries, Completions, Pass Att & INTs isolated — max 1 leg per game)",
+        key="fd_sgp_rules",
+    )
     st.segmented_control(
         "Parlay Scope",
         options=["🌐 Full Week", "🏟️ Single Game", "🛡️ Single Team"],
@@ -910,9 +975,11 @@ elif active_view == "⚡ Parlays":
         m_legs = st.slider("⚖️ Middle Ground Legs (+301 to +1,000)", min_value=m_min, max_value=m_max, value=m_def, key=f"sl_m_{scope_tag}")
         j_legs = st.slider("🚀 Super Juiced Legs (+1,000+)", min_value=j_min, max_value=j_max, value=j_def, key=f"sl_j_{scope_tag}")
 
+        pool = filter_parlay_pool(pool, scope, st.session_state.excluded_legs, st.session_state.fd_sgp_rules)
         pool = apply_custom_lines_to_pool(pool, st.session_state.custom_lines)
         studio = generate_studio_parlays(pool, scope, c_legs, m_legs, j_legs)
-
+        studio = enforce_sgp_rules_on_studio(studio, pool, scope, st.session_state.fd_sgp_rules)
+        
         st.markdown("#### 🛡️ Conservative Parlays (+100 to +300)")
         ct1, ct2, ct3 = st.tabs(["1️⃣ Safe Floor", "2️⃣ Colten Edge", "3️⃣ Props & TDs"])
         with ct1:
