@@ -150,7 +150,161 @@ def apply_custom_lines_to_pool(pool: list[dict], custom_lines: dict) -> list[dic
         else:
             updated.append(leg)
     return updated
+import re as _re
 
+_NON_SGP_KEYWORDS = (
+    "carries",
+    "rushing att",
+    "rush att",
+    "completions",
+    "pass comp",
+    "pass att",
+    "passing att",
+    "interception",
+    "pass int",
+)
+_NON_SGP_INT_RE = _re.compile(r"\bints?\b", _re.IGNORECASE)
+
+
+def is_non_sgp_leg(leg: dict) -> bool:
+    """Returns True for markets restricted from Same Game Parlays (Carries, Completions, Pass Att, INTs)."""
+    meta = leg.get("prop_meta") or {}
+    blob = " ".join([
+        str(leg.get("market", "")),
+        str(leg.get("label", "")),
+        str(meta.get("prop_label", "")),
+    ]).lower()
+    if any(kw in blob for kw in _NON_SGP_KEYWORDS):
+        return True
+    return bool(_NON_SGP_INT_RE.search(blob))
+
+
+def filter_parlay_pool(
+    pool: list[dict],
+    scope: str,
+    excluded_legs: dict | set | None = None,
+    sgp_strict: bool = True,
+) -> list[dict]:
+    """Drops user-excluded legs and strips SGP-restricted markets on Single Game / Single Team scopes."""
+    excl = set(excluded_legs.keys()) if isinstance(excluded_legs, dict) else set(excluded_legs or ())
+    is_sgp_only = (scope != "🌐 Full Week")
+    out = []
+    for leg in pool:
+        ckey = leg.get("conflict_key", leg.get("id", ""))
+        if ckey in excl or leg.get("id", "") in excl:
+            continue
+        if sgp_strict and is_sgp_only and is_non_sgp_leg(leg):
+            continue
+        out.append(leg)
+    return out
+
+
+def _repair_parlay_sgp_rules(
+    legs: list[dict],
+    pool: list[dict],
+    scope: str,
+    prefer_safe: bool = False,
+) -> list[dict]:
+    """Ensures Carries, Completions, Pass Att & INTs are never paired with another leg from the same game."""
+    if not legs:
+        return legs
+    target_len = len(legs)
+    is_sgp_only = (scope != "🌐 Full Week")
+
+    by_game: dict[str, list[int]] = {}
+    for idx, leg in enumerate(legs):
+        by_game.setdefault(str(leg.get("game", "")), []).append(idx)
+
+    drop_idxs: set[int] = set()
+    for g_key, idxs in by_game.items():
+        restr = [i for i in idxs if is_non_sgp_leg(legs[i])]
+        if not restr:
+            continue
+        if is_sgp_only:
+            drop_idxs.update(restr)
+        elif len(idxs) > 1:
+            # Full Week: if the model's #1 leg for this game is restricted, keep ONLY it
+            # and replace the other legs from this game; otherwise keep normal legs & swap out restricted.
+            if idxs[0] in restr:
+                drop_idxs.update(i for i in idxs if i != idxs[0])
+            else:
+                drop_idxs.update(restr)
+
+    if not drop_idxs:
+        return legs
+
+    kept = [leg for i, leg in enumerate(legs) if i not in drop_idxs]
+    used_ckeys = {l.get("conflict_key", l.get("id", "")) for l in kept}
+    used_ids = {l.get("id", "") for l in kept}
+    game_counts: dict[str, int] = {}
+    game_has_restr: dict[str, bool] = {}
+    for l in kept:
+        g_key = str(l.get("game", ""))
+        game_counts[g_key] = game_counts.get(g_key, 0) + 1
+        if is_non_sgp_leg(l):
+            game_has_restr[g_key] = True
+
+    if prefer_safe:
+        ranked = sorted(
+            pool,
+            key=lambda x: (float(x.get("model_prob", 0.0)), float(x.get("ev", 0.0))),
+            reverse=True,
+        )
+    else:
+        ranked = sorted(
+            pool,
+            key=lambda x: (float(x.get("ev", 0.0)), float(x.get("model_prob", 0.0))),
+            reverse=True,
+        )
+
+    for cand in ranked:
+        if len(kept) >= target_len:
+            break
+        cid = cand.get("id", "")
+        cckey = cand.get("conflict_key", cid)
+        if cid in used_ids or cckey in used_ckeys:
+            continue
+        c_game = str(cand.get("game", ""))
+        c_restr = is_non_sgp_leg(cand)
+        if c_restr:
+            if is_sgp_only or game_counts.get(c_game, 0) > 0:
+                continue
+        else:
+            if game_has_restr.get(c_game, False):
+                continue
+
+        kept.append(cand)
+        used_ids.add(cid)
+        used_ckeys.add(cckey)
+        game_counts[c_game] = game_counts.get(c_game, 0) + 1
+        if c_restr:
+            game_has_restr[c_game] = True
+
+    return kept
+
+
+def enforce_sgp_rules_on_studio(
+    studio: dict,
+    pool: list[dict],
+    scope: str,
+    sgp_strict: bool = True,
+) -> dict:
+    """Applies sportsbook SGP isolation rules across all 7 generated parlays."""
+    if not sgp_strict or not studio:
+        return studio
+    return {
+        "conservative": [
+            _repair_parlay_sgp_rules(p, pool, scope, prefer_safe=True)
+            for p in studio.get("conservative", [])
+        ],
+        "middle": [
+            _repair_parlay_sgp_rules(p, pool, scope, prefer_safe=False)
+            for p in studio.get("middle", [])
+        ],
+        "juiced": _repair_parlay_sgp_rules(
+            studio.get("juiced", []), pool, scope, prefer_safe=False
+        ),
+    }
 def generate_studio_parlays(
     pool: list[dict],
     scope: str,
