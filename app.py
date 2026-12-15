@@ -48,6 +48,7 @@ from colten_guide import (
     render_field_guide,
     render_view_tip,
 )
+from colten_sim import render_game_sim_view
 
 # =========================================================
 # 1. PAGE CONFIG & SPORTSBOOK THEME
@@ -158,6 +159,13 @@ def open_guide_page():
 def open_welcome_tour():
     st.session_state.show_welcome = True
     st.session_state.tour_step = 0
+    
+def open_sim_page(matchup: str | None = None):
+    st.session_state.show_welcome = False
+    if matchup:
+        st.session_state.sim_matchup = matchup
+        st.session_state.sim_roll_idx = 0
+    st.session_state.active_nav = "🎮 Sim"
 
 def on_line_slider_change(ckey: str, wkey: str):
     new_val = float(st.session_state[wkey])
@@ -444,13 +452,22 @@ def force_refresh_weather():
     st.cache_data.clear()
     st.cache_resource.clear()
 
-tb1, tb2 = st.columns(2)
+tb1, tb2, tb3 = st.columns(3)
 with tb1:
-    st.button("🏠 Interactive Walkthrough", key="top_tour_btn", use_container_width=True, on_click=open_welcome_tour)
+    st.button("🏠 Tour", key="top_tour_btn", use_container_width=True, on_click=open_welcome_tour)
 with tb2:
+    is_sim = (st.session_state.active_nav == "🎮 Sim")
+    st.button(
+        "◀ Games" if is_sim else "🎮 Game Sim",
+        key="top_sim_btn",
+        type="primary" if is_sim else "secondary",
+        use_container_width=True,
+        on_click=enter_main_app if is_sim else open_sim_page,
+    )
+with tb3:
     is_guide = (st.session_state.active_nav == "📖 Guide")
     st.button(
-        "◀ Back to Games" if is_guide else "📖 Dictionary & Guide",
+        "◀ Games" if is_guide else "📖 Dictionary",
         key="top_guide_btn",
         type="primary" if is_guide else "secondary",
         use_container_width=True,
@@ -522,6 +539,16 @@ if slip_count > 0 and active_view != "🎫 Bet Slip":
 if active_view == "📖 Guide":
     render_field_guide(enter_main_app, open_welcome_tour)
 
+elif active_view == "🎮 Sim":
+    render_game_sim_view(
+        bundle,
+        games_list,
+        team_meta,
+        st.session_state.hidden_players,
+        st.session_state.custom_lines,
+        enter_main_app,
+    )
+
 elif active_view == "🏈 Games":
     render_view_tip("🏈 Games")
     with st.expander("🧠 Inside The Colten Model (Plain English)", expanded=False):
@@ -569,11 +596,21 @@ elif active_view == "🏈 Games":
                 sel = leg["id"] in st.session_state.slip
                 st.button(f"{'✓ ' if sel else ''}Under {g['vegas_total']:.1f}\n({g['under_p']*100:.0f}%)", key=f"btn_{leg['id']}", type="primary" if sel else "secondary", use_container_width=True, on_click=toggle_leg, args=(leg,))
 
-            if st.button(f"📊 Game Center Deep Dive • {g['away']} @ {g['home']}", key=f"deep_{g['matchup']}", use_container_width=True):
-                open_game_center_dialog(g, team_meta, bundle["legs_by_game"].get(g["matchup"], []), hidden_ids, toggle_leg)
+            b1, b2 = st.columns(2)
+            with b1:
+                if st.button("📊 Game Center", key=f"deep_{g['matchup']}", use_container_width=True):
+                    open_game_center_dialog(g, team_meta, bundle["legs_by_game"].get(g["matchup"], []), hidden_ids, toggle_leg)
+            with b2:
+                st.button(
+                    "🎮 Watch Game Sim",
+                    key=f"sim_launch_{g['matchup']}",
+                    use_container_width=True,
+                    on_click=open_sim_page,
+                    args=(g["matchup"],),
+                )
 
             st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
-
+            
 # =========================================================
 # VIEW 2: PROPS (14 MARKETS + LAST-5 BARS + PHOTOS/JERSEYS)
 # =========================================================
