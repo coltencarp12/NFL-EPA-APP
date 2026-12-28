@@ -81,6 +81,17 @@ def _safe_float(val, default: float) -> float:
         return default
 
 
+def _prob_to_american(p: float) -> int:
+    p = max(0.02, min(0.98, float(p)))
+    if p >= 0.5:
+        return -int(round(100.0 * p / (1.0 - p)))
+    return int(round(100.0 * (1.0 - p) / p))
+
+
+def _fmt_american(odds: int) -> str:
+    return f"+{odds}" if odds > 0 else str(odds)
+
+
 # ==============================================================================
 # 2. EXTRACT COLTEN MODEL TEAM PROJECTIONS & ROSTER TARGET SHARES
 # ==============================================================================
@@ -116,7 +127,6 @@ def _extract_game_context(game_obj: dict) -> dict:
         proj_home = max(10.0, (model_total + model_spread) / 2.0)
         proj_away = max(10.0, (model_total - model_spread) / 2.0)
 
-    # Weather detection from game_obj / deep_dive
     wx_blob = " ".join([
         str(game_obj.get("weather_badge", "")),
         str(game_obj.get("weather_str", "")),
@@ -157,10 +167,6 @@ def _extract_team_unit(
     hidden_ids: set,
     custom_lines: dict,
 ) -> tuple[dict, list[dict]]:
-    """
-    Pulls active QB, RBs, WRs, and TEs with their Colten Model projections and prop lines
-    from legs_by_game (automatically honoring swaps, hidden players, and DK/FD custom lines).
-    """
     players: dict[str, dict] = {}
     tracked_props: list[dict] = []
     seen_prop_keys = set()
@@ -199,10 +205,7 @@ def _extract_team_unit(
                 pos = "WR"
 
         p = players.setdefault(pid, {
-            "pid": pid,
-            "name": pname,
-            "abbr": _abbr_name(pname),
-            "pos": pos,
+            "pid": pid, "name": pname, "abbr": _abbr_name(pname), "pos": pos,
             "jersey": str(rp.get("jersey", "")),
             "pass_yds": 0.0, "pass_tds": 0.0, "comp": 0.0, "att": 0.0, "ints": 0.75,
             "rush_yds": 0.0, "carries": 0.0, "rec_yds": 0.0, "recs": 0.0, "td_proj": 0.25,
@@ -210,52 +213,32 @@ def _extract_team_unit(
 
         stat_key = None
         if "pass" in plabel and "yd" in plabel:
-            p["pass_yds"] = max(p["pass_yds"], proj)
-            p["pos"] = "QB"
-            stat_key = "pass_yds"
+            p["pass_yds"] = max(p["pass_yds"], proj); p["pos"] = "QB"; stat_key = "pass_yds"
         elif "pass" in plabel and "td" in plabel:
-            p["pass_tds"] = max(p["pass_tds"], proj)
-            p["pos"] = "QB"
-            stat_key = "pass_tds"
+            p["pass_tds"] = max(p["pass_tds"], proj); p["pos"] = "QB"; stat_key = "pass_tds"
         elif "comp" in plabel:
-            p["comp"] = max(p["comp"], proj)
-            p["pos"] = "QB"
-            stat_key = "comp"
+            p["comp"] = max(p["comp"], proj); p["pos"] = "QB"; stat_key = "comp"
         elif "pass" in plabel and "att" in plabel:
-            p["att"] = max(p["att"], proj)
-            p["pos"] = "QB"
-            stat_key = "att"
+            p["att"] = max(p["att"], proj); p["pos"] = "QB"; stat_key = "att"
         elif "int" in plabel:
-            p["ints"] = max(0.25, proj)
-            p["pos"] = "QB"
-            stat_key = "ints"
+            p["ints"] = max(0.25, proj); p["pos"] = "QB"; stat_key = "ints"
         elif "rush" in plabel and "yd" in plabel:
-            p["rush_yds"] = max(p["rush_yds"], proj)
-            stat_key = "rush_yds"
+            p["rush_yds"] = max(p["rush_yds"], proj); stat_key = "rush_yds"
         elif "carr" in plabel or ("rush" in plabel and "att" in plabel):
-            p["carries"] = max(p["carries"], proj)
-            stat_key = "carries"
+            p["carries"] = max(p["carries"], proj); stat_key = "carries"
         elif "rec" in plabel and "yd" in plabel:
-            p["rec_yds"] = max(p["rec_yds"], proj)
-            stat_key = "rec_yds"
+            p["rec_yds"] = max(p["rec_yds"], proj); stat_key = "rec_yds"
         elif "rec" in plabel or "catch" in plabel:
-            p["recs"] = max(p["recs"], proj)
-            stat_key = "recs"
+            p["recs"] = max(p["recs"], proj); stat_key = "recs"
 
         if stat_key and ckey not in seen_prop_keys and "1st drive" not in plabel and "first drive" not in plabel:
             seen_prop_keys.add(ckey)
             tracked_props.append({
-                "team": team,
-                "pid": pid,
-                "player": pname,
-                "pos": p["pos"],
+                "team": team, "pid": pid, "player": pname, "pos": p["pos"],
                 "market": str(meta.get("prop_label") or leg.get("market") or stat_key),
-                "stat_key": stat_key,
-                "line": round(active_line, 1),
-                "model_proj": round(proj, 1),
+                "stat_key": stat_key, "line": round(active_line, 1), "model_proj": round(proj, 1),
             })
 
-    # Also capture Anytime TD probs from non-prop_meta legs if present
     for leg in game_legs:
         if any(pid in hidden_ids for pid in leg.get("player_ids", [])):
             continue
@@ -264,14 +247,14 @@ def _extract_team_unit(
             pids = leg.get("player_ids") or []
             if pids and str(pids[0]) in players:
                 p_td = _safe_float(leg.get("model_prob"), 0.25)
-                players[str(pids[0])]["td_proj"] = max(players[str(pids[0])]["td_proj"], -math.log(max(0.05, 1.0 - min(0.92, p_td))))
+                players[str(pids[0])]["td_proj"] = max(
+                    players[str(pids[0])]["td_proj"], -math.log(max(0.05, 1.0 - min(0.92, p_td)))
+                )
 
-    # Separate into QB, RBs, and Receivers (WR/TE)
     qbs = sorted([p for p in players.values() if p["pos"] == "QB"], key=lambda x: (x["pass_yds"], x["att"]), reverse=True)
     rbs = sorted([p for p in players.values() if p["pos"] == "RB"], key=lambda x: (x["rush_yds"], x["carries"], x["rec_yds"]), reverse=True)
     recs = sorted([p for p in players.values() if p["pos"] in ("WR", "TE")], key=lambda x: (x["rec_yds"], x["recs"]), reverse=True)
 
-    # Roster fallbacks if a position is missing from candidate legs
     for rp in (team_rosters or {}).get(team, []):
         rpid = str(rp.get("pid", ""))
         if rpid in hidden_ids or rpid in players:
@@ -295,7 +278,6 @@ def _extract_team_unit(
         elif rpos in ("WR", "TE") and len(recs) < 4:
             recs.append(base_entry)
 
-    # Guarantee non-empty offensive depth chart
     if not qbs:
         qbs.append({"pid": f"{team}_QB1", "name": f"{team} QB1", "abbr": f"{team} QB1", "pos": "QB", "jersey": "1",
                     "pass_yds": 225.0, "pass_tds": 1.4, "comp": 21.0, "att": 33.0, "ints": 0.75, "rush_yds": 18.0, "carries": 3.5, "rec_yds": 0.0, "recs": 0.0, "td_proj": 0.15})
@@ -319,7 +301,6 @@ def _extract_team_unit(
     if qb["comp"] < 10:
         qb["comp"] = qb["att"] * 0.65
 
-    # Build target weights (WRs/TEs + top 2 RBs) and carry weights (top 2 RBs + QB)
     pass_catchers = recs[:4] + rbs[:2]
     rec_weights = [max(8.0, p["rec_yds"] * 0.7 + p["recs"] * 8.5) for p in pass_catchers]
     rushers = rbs[:2] + [qb]
@@ -341,10 +322,9 @@ def _extract_team_unit(
 
 
 # ==============================================================================
-# 3. FULL PLAY-BY-PLAY NFL GAME SIMULATOR (CALIBRATED TO COLTEN MODEL)
+# 3. FULL PLAY-BY-PLAY NFL GAME SIMULATOR (WITH COIN TOSS + QTR LINESCORE + FINAL BOX)
 # ==============================================================================
 def _live_win_prob(score_diff_home: int, seconds_rem: int, base_home_spread: float) -> float:
-    """Smooth in-game home win probability (0.02..0.98) blending live margin + pregame Colten edge."""
     frac = max(0.0, min(1.0, seconds_rem / 3600.0))
     effective_margin = score_diff_home + base_home_spread * (frac ** 0.85)
     denom = max(1.8, 13.5 * math.sqrt(max(0.015, frac)))
@@ -362,9 +342,7 @@ def _fmt_spot(abs_yd: int, away: str, home: str) -> str:
     y = int(max(1, min(99, abs_yd)))
     if y == 50:
         return "50"
-    if y < 50:
-        return f"{away} {y}"
-    return f"{home} {100 - y}"
+    return f"{away} {y}" if y < 50 else f"{home} {100 - y}"
 
 
 def _simulate_single_game(
@@ -380,7 +358,6 @@ def _simulate_single_game(
     units = {away: away_unit, home: home_unit}
     opp_of = {away: home, home: away}
 
-    # Offensive efficiency multipliers anchored directly to Colten Model projected points
     eff = {
         away: float(np.clip(ctx["proj_away"] / 22.0, 0.68, 1.42)),
         home: float(np.clip(ctx["proj_home"] / 22.0, 0.68, 1.42)),
@@ -389,6 +366,7 @@ def _simulate_single_game(
     wx_yd_mult = 0.92 if ctx["wx_type"] in ("rain", "snow") else (0.96 if ctx["wx_type"] == "wind" else 1.0)
 
     scores = {away: 0, home: 0}
+    q_scores = {away: [0, 0, 0, 0, 0], home: [0, 0, 0, 0, 0]}
     stats: dict[str, dict] = {}
 
     def get_st(team_ab: str, p_obj: dict) -> dict:
@@ -402,7 +380,6 @@ def _simulate_single_game(
             }
         return stats[pid]
 
-    # Pre-seed starters into box score so 0-stat starters still appear cleanly
     for tm_ab, u in units.items():
         get_st(tm_ab, u["qb"])
         for p in u["rbs"]:
@@ -410,20 +387,34 @@ def _simulate_single_game(
         for p in u["recs"]:
             get_st(tm_ab, p)
 
+    def add_pts(tm_ab: str, pts: int, q_num: int):
+        scores[tm_ab] += pts
+        q_idx = min(4, max(0, q_num - 1))
+        q_scores[tm_ab][q_idx] += pts
+
     plays: list[dict] = []
     play_id = 0
 
-    # Away drives Left->Right (0 -> 100); Home drives Right->Left (100 -> 0)
     def to_abs(poss_tm: str, own_yd: int) -> int:
         y = int(max(0, min(100, own_yd)))
         return y if poss_tm == away else (100 - y)
+
+    def snapshot_box() -> dict:
+        return {
+            pid: [
+                v["comp"], v["att"], v["pass_yds"], v["pass_tds"], v["ints"],
+                v["carries"], v["rush_yds"], v["rush_tds"],
+                v["recs"], v["rec_yds"], v["rec_tds"],
+            ]
+            for pid, v in stats.items()
+        }
 
     def log_play(
         qtr: int, sec_left: int, poss_tm: str, down: int, togo: int,
         start_own: int, end_own: int, ptype: str, result: str, yards: int,
         desc: str, primary: str = "", secondary: str = "",
         route: str = "", air_yds: int = 0, is_td: bool = False,
-        is_turnover: bool = False, is_score: bool = False,
+        is_turnover: bool = False, is_score: bool = False, extra: dict | None = None,
     ):
         nonlocal play_id
         if not record_plays:
@@ -434,8 +425,7 @@ def _simulate_single_game(
         s_abs = to_abs(poss_tm, start_own)
         e_abs = to_abs(poss_tm, end_own)
         fd_abs = to_abs(poss_tm, min(100, start_own + togo))
-        # Snapshot lightweight stat deltas for instant JS live box score scrubbing
-        plays.append({
+        item = {
             "id": play_id,
             "qtr": qtr,
             "clock": _fmt_clock(sec_left),
@@ -446,7 +436,7 @@ def _simulate_single_game(
             "s_abs": s_abs,
             "e_abs": e_abs,
             "fd_abs": fd_abs,
-            "type": ptype,        # kickoff, pass, inc, run, sack, int, fumble, punt, fg_good, fg_miss
+            "type": ptype,
             "result": result,
             "yards": int(yards),
             "desc": desc,
@@ -460,18 +450,26 @@ def _simulate_single_game(
             "away_sc": scores[away],
             "home_sc": scores[home],
             "home_wp": round(home_wp * 100.0, 1),
-            "box": {
-                pid: [
-                    v["comp"], v["att"], v["pass_yds"], v["pass_tds"], v["ints"],
-                    v["carries"], v["rush_yds"], v["rush_tds"],
-                    v["recs"], v["rec_yds"], v["rec_tds"],
-                ]
-                for pid, v in stats.items()
-            },
-        })
+            "box": snapshot_box(),
+        }
+        if extra:
+            item.update(extra)
+        plays.append(item)
 
-    first_rec = home if rng.random() < 0.5 else away
+    # ---- OPENING COIN TOSS ----
+    coin_face = "HEADS" if rng.random() < 0.5 else "TAILS"
+    toss_winner = home if rng.random() < 0.5 else away
+    toss_defers = rng.random() < 0.80
+    first_rec = opp_of[toss_winner] if toss_defers else toss_winner
     second_rec = opp_of[first_rec]
+    toss_action = "defers to the 2nd half" if toss_defers else "elects to RECEIVE"
+
+    log_play(
+        1, 900, first_rec, 1, 10, 50, 50, "coin_toss", f"{coin_face} • {toss_winner}", 0,
+        f"🪙 COIN TOSS: Lands on {coin_face}! {toss_winner} wins the toss and {toss_action} — {first_rec} will receive the opening kickoff.",
+        primary=away, secondary=home,
+        extra={"coin_face": coin_face, "toss_winner": toss_winner, "toss_choice": "DEFER" if toss_defers else "RECEIVE", "first_rec": first_rec},
+    )
 
     def do_kickoff(kicking_tm: str, rec_tm: str, qtr: int, sec_left: int) -> tuple[int, int]:
         if rng.random() < 0.72:
@@ -500,27 +498,22 @@ def _simulate_single_game(
     while loop_count < max_plays:
         loop_count += 1
 
-        # End of Quarter / Half / Regulation transitions
         if sec_left <= 0:
             if qtr == 1:
-                qtr = 2
-                sec_left = 900
+                qtr = 2; sec_left = 900
             elif qtr == 2:
-                qtr = 3
-                sec_left = 900
+                qtr = 3; sec_left = 900
                 if not second_half_started:
                     second_half_started = True
                     poss = second_rec
                     own_yd, sec_left = do_kickoff(opp_of[poss], poss, qtr, sec_left)
                     down, togo = 1, 10
             elif qtr == 3:
-                qtr = 4
-                sec_left = 900
+                qtr = 4; sec_left = 900
             elif qtr == 4:
                 if scores[away] != scores[home]:
                     break
-                qtr = 5
-                sec_left = 600
+                qtr = 5; sec_left = 600
                 if not ot_started:
                     ot_started = True
                     poss = away if rng.random() < 0.5 else home
@@ -547,10 +540,9 @@ def _simulate_single_game(
             )
             if not go_for_it:
                 if fg_dist <= 56 and (not need_td_late or score_diff >= -3):
-                    # Field Goal Attempt
                     make_p = float(np.clip(0.985 - max(0, fg_dist - 25) * 0.011 - (0.04 if ctx["wx_type"] != "clear" else 0.0), 0.45, 0.99))
                     if rng.random() < make_p:
-                        scores[poss] += 3
+                        add_pts(poss, 3, qtr)
                         log_play(qtr, sec_left, poss, 4, togo, own_yd, 100, "fg_good", f"{fg_dist} yd FG GOOD", 0,
                                  f"🥅 {poss} {fg_dist}-yard field goal is GOOD! ({away} {scores[away]} – {home} {scores[home]})",
                                  primary=u["kicker"], is_score=True)
@@ -571,27 +563,23 @@ def _simulate_single_game(
                         down, togo = 1, 10
                         continue
                 else:
-                    # Punt
                     punt_yds = int(max(30, min(62, rng.gauss(46, 6))))
                     land = own_yd + punt_yds
                     if land >= 100:
-                        opp_own = 20
-                        end_own = 100
+                        opp_own = 20; end_own = 100
                         desc = f"{poss} punts {100 - own_yd} yards into the end zone — touchback."
                     else:
                         ret = int(max(0, rng.gauss(6, 5)))
                         opp_own = max(5, min(95, (100 - land) + ret))
                         end_own = 100 - opp_own
-                        desc = f"{poss} punts {punt_yds} yards, fair catch / returned to the {_fmt_spot(to_abs(opp_of[poss], opp_own), away, home)}."
+                        desc = f"{poss} punts {punt_yds} yards to the {_fmt_spot(to_abs(opp_of[poss], opp_own), away, home)}."
                     log_play(qtr, sec_left, poss, 4, togo, own_yd, end_own, "punt", f"{punt_yds} yd punt", punt_yds,
                              desc, primary=u["punter"])
                     sec_left = max(0, sec_left - 8)
-                    poss = opp_of[poss]
-                    own_yd = opp_own
-                    down, togo = 1, 10
+                    poss = opp_of[poss]; own_yd = opp_own; down, togo = 1, 10
                     continue
 
-        # ---- PLAY CALLING (PASS vs RUN) ----
+        # ---- PLAY CALLING ----
         base_pass_rate = 0.585 + (0.04 if o_eff > 1.05 else -0.02) - wx_pass_pen
         if down == 3 and togo >= 4:
             base_pass_rate += 0.24
@@ -613,7 +601,6 @@ def _simulate_single_game(
         runoff = rng.randint(13, 21) if hurry_up else rng.randint(28, 39)
 
         if is_pass:
-            # 1. Check Sack (~6.3% adjusted)
             sack_p = float(np.clip(0.068 / math.sqrt(o_eff), 0.038, 0.105))
             if rng.random() < sack_p:
                 loss = rng.randint(4, 10)
@@ -622,24 +609,18 @@ def _simulate_single_game(
                 log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "sack", f"SACK -{loss} yds", -loss,
                          f"💥 {qb['abbr']} SACKED by {opp_of[poss]} pass rush for a loss of {loss} yards!",
                          primary=qb["abbr"], secondary=f"{opp_of[poss]} DL")
-                own_yd = new_own
-                down += 1
-                togo += loss
+                own_yd = new_own; down += 1; togo += loss
                 sec_left = max(0, sec_left - (18 if hurry_up else rng.randint(28, 36)))
                 if down > 4:
-                    poss = opp_of[poss]
-                    own_yd = 100 - own_yd
-                    down, togo = 1, 10
+                    poss = opp_of[poss]; own_yd = 100 - own_yd; down, togo = 1, 10
                 continue
 
-            # 2. Target selection weighted by Colten Model receiving projections
             qb_st["att"] += 1
             tgt = rng.choices(u["pass_catchers"], weights=u["rec_weights"], k=1)[0]
             tgt_st = get_st(poss, tgt)
             tgt_st["targets"] += 1
             route = rng.choice(["slant", "post", "out", "curl", "corner", "go", "screen"])
 
-            # 3. Check Interception (~2.1% calibrated to QB INT projection)
             int_p = float(np.clip((qb["ints"] / max(24.0, qb["att"])) * (1.05 / o_eff), 0.010, 0.042))
             if rng.random() < int_p:
                 qb_st["ints"] += 1
@@ -651,36 +632,28 @@ def _simulate_single_game(
                          f"🚨 INTERCEPTION! {qb['abbr']}'s pass intended for {tgt['abbr']} is PICKED OFF by {opp_of[poss]} ({ret} yd return)!",
                          primary=qb["abbr"], secondary=f"{opp_of[poss]} DB", route=route, air_yds=air, is_turnover=True)
                 sec_left = max(0, sec_left - 10)
-                poss = opp_of[poss]
-                own_yd = opp_own
-                down, togo = 1, 10
+                poss = opp_of[poss]; own_yd = opp_own; down, togo = 1, 10
                 continue
 
-            # 4. Completion Check
             base_comp = float(np.clip((qb["comp"] / max(18.0, qb["att"])) * (0.94 + 0.08 * o_eff) - wx_pass_pen, 0.50, 0.76))
             if own_yd >= 90:
                 base_comp -= 0.09
             if rng.random() < base_comp:
-                # Completed pass
                 base_ypc = (qb["pass_yds"] / max(12.0, qb["comp"])) * (0.92 + 0.08 * o_eff) * wx_yd_mult
-                # Right-skewed explosive pass distribution
                 raw_yds = rng.expovariate(1.0 / max(5.5, base_ypc - 1.5)) + rng.uniform(-1.0, 3.0)
                 if rng.random() < 0.06 * o_eff:
                     raw_yds += rng.uniform(12.0, 30.0)
                 gain = int(max(1, min(max_gain, round(raw_yds))))
                 air = int(max(1, min(gain, round(gain * rng.uniform(0.45, 0.85)))))
 
-                qb_st["comp"] += 1
-                qb_st["pass_yds"] += gain
-                tgt_st["recs"] += 1
-                tgt_st["rec_yds"] += gain
+                qb_st["comp"] += 1; qb_st["pass_yds"] += gain
+                tgt_st["recs"] += 1; tgt_st["rec_yds"] += gain
                 new_own = own_yd + gain
 
                 if new_own >= 100:
-                    qb_st["pass_tds"] += 1
-                    tgt_st["rec_tds"] += 1
+                    qb_st["pass_tds"] += 1; tgt_st["rec_tds"] += 1
                     xp_good = rng.random() < 0.945
-                    scores[poss] += 7 if xp_good else 6
+                    add_pts(poss, 7 if xp_good else 6, qtr)
                     log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "pass", f"TD! +{gain} yds", gain,
                              f"🎉 TOUCHDOWN {poss}! {qb['abbr']} fires to {tgt['abbr']} for {gain} yards! ({away} {scores[away]} – {home} {scores[home]})",
                              primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air, is_td=True, is_score=True)
@@ -700,24 +673,19 @@ def _simulate_single_game(
                     if gain >= togo:
                         down, togo = 1, min(10, 100 - own_yd)
                     else:
-                        down += 1
-                        togo -= gain
+                        down += 1; togo -= gain
                     sec_left = max(0, sec_left - runoff)
             else:
-                # Incomplete pass
                 air = min(max_gain, rng.randint(4, 22))
                 log_play(qtr, sec_left, poss, down, togo, own_yd, own_yd, "inc", "Incomplete", 0,
                          f"{qb['abbr']} pass incomplete intended for {tgt['abbr']}.",
                          primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air)
-                down += 1
-                sec_left = max(0, sec_left - rng.randint(5, 8))
+                down += 1; sec_left = max(0, sec_left - rng.randint(5, 8))
         else:
-            # ---- RUN PLAY ----
             runner = rng.choices(u["rushers"], weights=u["rush_weights"], k=1)[0]
             r_st = get_st(poss, runner)
             r_st["carries"] += 1
 
-            # Fumble check (~0.9%)
             if rng.random() < 0.009:
                 f_gain = rng.randint(0, min(5, max_gain))
                 f_own = min(98, own_yd + f_gain)
@@ -725,9 +693,7 @@ def _simulate_single_game(
                          f"🔥 FUMBLE! {runner['abbr']} loses the football and {opp_of[poss]} recovers!",
                          primary=qb["abbr"], secondary=runner["abbr"], is_turnover=True)
                 sec_left = max(0, sec_left - 10)
-                poss = opp_of[poss]
-                own_yd = 100 - f_own
-                down, togo = 1, 10
+                poss = opp_of[poss]; own_yd = 100 - f_own; down, togo = 1, 10
                 continue
 
             base_ypc = (runner["rush_yds"] / max(3.0, runner["carries"])) if runner["carries"] >= 2 else 4.3
@@ -743,7 +709,7 @@ def _simulate_single_game(
             if new_own >= 100:
                 r_st["rush_tds"] += 1
                 xp_good = rng.random() < 0.945
-                scores[poss] += 7 if xp_good else 6
+                add_pts(poss, 7 if xp_good else 6, qtr)
                 log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "run", f"TD! +{gain} yds", gain,
                          f"🎉 TOUCHDOWN {poss}! {runner['abbr']} powers in from {gain} yards out! ({away} {scores[away]} – {home} {scores[home]})",
                          primary=qb["abbr"], secondary=runner["abbr"], route=lane, is_td=True, is_score=True)
@@ -764,40 +730,124 @@ def _simulate_single_game(
                 if gain >= togo:
                     down, togo = 1, min(10, 100 - own_yd)
                 else:
-                    down += 1
-                    togo -= gain
+                    down += 1; togo -= gain
                 sec_left = max(0, sec_left - (runoff + 4))
 
-        # Turnover on downs after failed 4th down attempt
         if down > 4:
             poss = opp_of[poss]
             own_yd = max(1, min(99, 100 - own_yd))
             down, togo = 1, 10
 
+    # ---- FINAL BOX SCORE RECAP FRAME ----
+    if record_plays:
+        winner_ab = home if scores[home] > scores[away] else (away if scores[away] > scores[home] else "TIE")
+        log_play(
+            qtr, 0, winner_ab if winner_ab != "TIE" else home, 1, 10, 50, 50, "final_box",
+            f"FINAL: {away} {scores[away]} – {home} {scores[home]}", 0,
+            f"🏆 FINAL SCORE: {away} {scores[away]}, {home} {scores[home]} — Full Sim Box Score & MVP.",
+            primary=winner_ab,
+        )
+        # Lock final win probability cleanly
+        if plays:
+            plays[-1]["home_wp"] = 100.0 if scores[home] > scores[away] else (0.0 if scores[away] > scores[home] else 50.0)
+
     return {
         "seed": seed,
         "away_score": scores[away],
         "home_score": scores[home],
+        "q_scores": q_scores,
+        "has_ot": (qtr >= 5),
         "plays": plays,
         "stats": stats,
     }
 
 
+# ==============================================================================
+# 4. 1,000-SIM MONTE CARLO ENGINE + TRUE CONSENSUS PICKER + CONSERVATIVE PARLAY
+# ==============================================================================
+_ALT_RUNGS = {
+    "pass_yds": [150, 175, 200, 225, 250, 275, 300, 325],
+    "pass_tds": [1, 2, 3],
+    "rush_yds": [15, 25, 30, 40, 50, 60, 70, 80, 90, 100],
+    "rec_yds":  [15, 25, 30, 40, 50, 60, 70, 80, 90, 100],
+    "recs":     [2, 3, 4, 5, 6, 7, 8],
+}
+
+_ALT_FRAC = {
+    "pass_yds": 0.78,
+    "rush_yds": 0.65,
+    "rec_yds":  0.64,
+    "recs":     0.66,
+}
+
+
+def _snap_conservative_alt(true_val: float, sim_vals: list[float], market_key: str) -> tuple[float | None, float]:
+    """Picks a conservative sportsbook alt-line rung (e.g. 68 rec yds -> 40+ Rec Yds) and returns (rung, 1000-sim hit_rate)."""
+    rungs = _ALT_RUNGS.get(market_key, [])
+    if not rungs or not sim_vals:
+        return None, 0.0
+
+    n = len(sim_vals)
+    if market_key == "pass_tds":
+        if true_val < 1:
+            return None, 0.0
+        target = 2 if (true_val >= 3 and sum(1 for v in sim_vals if v >= 2) / n >= 0.58) else 1
+        hr = sum(1 for v in sim_vals if v >= target) / n
+        return float(target), hr
+
+    target_raw = true_val * _ALT_FRAC.get(market_key, 0.65)
+    # Pick highest rung <= target_raw (must also clear in True Sim)
+    valid = [r for r in rungs if r <= target_raw and r <= true_val]
+    chosen = valid[-1] if valid else (rungs[0] if true_val >= rungs[0] else None)
+    if chosen is None:
+        return None, 0.0
+    hr = sum(1 for v in sim_vals if v >= chosen) / n
+    # Step down one rung if hit rate is below 58% and a lower rung exists
+    idx = rungs.index(chosen)
+    while hr < 0.58 and idx > 0:
+        idx -= 1
+        chosen = rungs[idx]
+        hr = sum(1 for v in sim_vals if v >= chosen) / n
+    return float(chosen), hr
+
+
 @st.cache_data(ttl=1800, max_entries=16, show_spinner=False)
-def run_monte_carlo_suite(
+def run_consensus_sim_suite(
     ctx_json: str,
     away_unit_json: str,
     home_unit_json: str,
     props_json: str,
-    n_sims: int = 500,
+    n_sims: int = 1000,
     base_seed: int = 2026,
 ) -> dict:
-    """Runs 500 Colten-calibrated NFL sims and caches aggregate win/spread/total/prop rates."""
+    """
+    Runs 1,000 Colten-calibrated sims, locks onto the ONE True Consensus Game Sim,
+    computes prop hit rates, and builds a full conservative SGP alt-line parlay pool (up to 16+ legs).
+    """
     ctx = json.loads(ctx_json)
     away_unit = json.loads(away_unit_json)
     home_unit = json.loads(home_unit_json)
     tracked_props = json.loads(props_json)
 
+    away = ctx["away"]
+    home = ctx["home"]
+    v_spread = ctx["vegas_spread"]
+    v_total = ctx["vegas_total"]
+
+    # Collect all active players across both teams for full sim distribution tracking
+    roster_objs = {}
+    for u in (away_unit, home_unit):
+        for p in [u["qb"]] + u["rbs"] + u["recs"]:
+            roster_objs[p["pid"]] = {**p, "team": u["team"]}
+
+    a_qb_pid = away_unit["qb"]["pid"]
+    h_qb_pid = home_unit["qb"]["pid"]
+    a_rb_pid = away_unit["rbs"][0]["pid"]
+    h_rb_pid = home_unit["rbs"][0]["pid"]
+    a_wr_pid = away_unit["recs"][0]["pid"]
+    h_wr_pid = home_unit["recs"][0]["pid"]
+
+    sim_records = []
     away_scores = []
     home_scores = []
     away_wins = 0
@@ -806,45 +856,311 @@ def run_monte_carlo_suite(
     overs = 0
     prop_hits = [0] * len(tracked_props)
     prop_sums = [0.0] * len(tracked_props)
-    seeds_by_filter = {"any": [], "away": [], "home": [], "over": [], "under": []}
 
-    v_spread = ctx["vegas_spread"]
-    v_total = ctx["vegas_total"]
+    # Full per-sim stat matrix for exact correlated parlay probability
+    dist_map: dict[tuple[str, str], list[float]] = {
+        (pid, sk): []
+        for pid in roster_objs
+        for sk in ("pass_yds", "pass_tds", "rush_yds", "rec_yds", "recs", "anytime_td")
+    }
 
     for i in range(n_sims):
-        sd = base_seed + i * 17
+        sd = base_seed + i * 31
         res = _simulate_single_game(ctx, away_unit, home_unit, seed=sd, record_plays=False)
         a_sc = res["away_score"]
         h_sc = res["home_score"]
+        st_map = res["stats"]
+
         away_scores.append(a_sc)
         home_scores.append(h_sc)
         if a_sc > h_sc:
             away_wins += 1
-            if len(seeds_by_filter["away"]) < 25:
-                seeds_by_filter["away"].append(sd)
         elif h_sc > a_sc:
             home_wins += 1
-            if len(seeds_by_filter["home"]) < 25:
-                seeds_by_filter["home"].append(sd)
-        if len(seeds_by_filter["any"]) < 25:
-            seeds_by_filter["any"].append(sd)
         if (h_sc - a_sc) > v_spread:
             home_covers += 1
         if (a_sc + h_sc) > v_total:
             overs += 1
-            if len(seeds_by_filter["over"]) < 25:
-                seeds_by_filter["over"].append(sd)
-        elif (a_sc + h_sc) < v_total:
-            if len(seeds_by_filter["under"]) < 25:
-                seeds_by_filter["under"].append(sd)
 
-        st_map = res["stats"]
+        sim_records.append((
+            sd, a_sc, h_sc,
+            (st_map.get(a_qb_pid) or {}).get("pass_yds", 0),
+            (st_map.get(h_qb_pid) or {}).get("pass_yds", 0),
+            (st_map.get(a_rb_pid) or {}).get("rush_yds", 0),
+            (st_map.get(h_rb_pid) or {}).get("rush_yds", 0),
+            (st_map.get(a_wr_pid) or {}).get("rec_yds", 0),
+            (st_map.get(h_wr_pid) or {}).get("rec_yds", 0),
+        ))
+
+        for pid in roster_objs:
+            ps = st_map.get(pid) or {}
+            dist_map[(pid, "pass_yds")].append(float(ps.get("pass_yds", 0)))
+            dist_map[(pid, "pass_tds")].append(float(ps.get("pass_tds", 0)))
+            dist_map[(pid, "rush_yds")].append(float(ps.get("rush_yds", 0)))
+            dist_map[(pid, "rec_yds")].append(float(ps.get("rec_yds", 0)))
+            dist_map[(pid, "recs")].append(float(ps.get("recs", 0)))
+            dist_map[(pid, "anytime_td")].append(float(ps.get("rush_tds", 0) + ps.get("rec_tds", 0)))
+
         for idx, tp in enumerate(tracked_props):
             val = float((st_map.get(tp["pid"]) or {}).get(tp["stat_key"], 0.0))
             prop_sums[idx] += val
             if val > tp["line"]:
                 prop_hits[idx] += 1
 
+    # ---- SELECT THE ONE TRUE CONSENSUS SIM ----
+    avg_a = float(np.mean(away_scores))
+    avg_h = float(np.mean(home_scores))
+    avg_margin = avg_h - avg_a
+    avg_tot = avg_a + avg_h
+    home_favored = (home_wins >= away_wins)
+
+    avg_aqb = float(np.mean(dist_map[(a_qb_pid, "pass_yds")]))
+    avg_hqb = float(np.mean(dist_map[(h_qb_pid, "pass_yds")]))
+    avg_arb = float(np.mean(dist_map[(a_rb_pid, "rush_yds")]))
+    avg_hrb = float(np.mean(dist_map[(h_rb_pid, "rush_yds")]))
+    avg_awr = float(np.mean(dist_map[(a_wr_pid, "rec_yds")]))
+    avg_hwr = float(np.mean(dist_map[(h_wr_pid, "rec_yds")]))
+
+    best_seed = sim_records[0][0]
+    best_loss = 1e18
+    for rec in sim_records:
+        sd, a_sc, h_sc, aqb, hqb, arb, hrb, awr, hwr = rec
+        # Ensure canonical sim has no tie and matches the 1,000-sim consensus winner
+        win_pen = 0.0
+        if a_sc == h_sc:
+            win_pen = 50.0
+        elif home_favored and h_sc < a_sc:
+            win_pen = 28.0
+        elif (not home_favored) and a_sc < h_sc:
+            win_pen = 28.0
+
+        loss = (
+            win_pen
+            + ((a_sc - avg_a) / 4.0) ** 2
+            + ((h_sc - avg_h) / 4.0) ** 2
+            + (((h_sc - a_sc) - avg_margin) / 3.5) ** 2
+            + (((a_sc + h_sc) - avg_tot) / 5.5) ** 2
+            + 0.45 * ((aqb - avg_aqb) / 45.0) ** 2
+            + 0.45 * ((hqb - avg_hqb) / 45.0) ** 2
+            + 0.35 * ((arb - avg_arb) / 22.0) ** 2
+            + 0.35 * ((hrb - avg_hrb) / 22.0) ** 2
+            + 0.35 * ((awr - avg_awr) / 22.0) ** 2
+            + 0.35 * ((hwr - avg_hwr) / 22.0) ** 2
+        )
+        if loss < best_loss:
+            best_loss = loss
+            best_seed = sd
+
+    # Generate full play-by-play for the ONE True Consensus Game Sim
+    true_sim = _simulate_single_game(ctx, away_unit, home_unit, seed=best_seed, record_plays=True)
+    true_stats = true_sim["stats"]
+
+    # Build Final Box Score Summary (Linescore + Leaders + MVP) for Canvas Finale
+    def _team_leaders(tm_ab: str) -> dict:
+        rows = [v for v in true_stats.values() if v["team"] == tm_ab]
+        qb = max(rows, key=lambda r: (r["pass_yds"], r["att"]), default=None)
+        rb = max(rows, key=lambda r: (r["rush_yds"], r["carries"]), default=None)
+        wr = max(rows, key=lambda r: (r["rec_yds"], r["recs"]), default=None)
+        return {
+            "pass": f"{qb['abbr']}: {qb['comp']}/{qb['att']}, {qb['pass_yds']} yds, {qb['pass_tds']} TD" if qb else "—",
+            "rush": f"{rb['abbr']}: {rb['carries']} car, {rb['rush_yds']} yds, {rb['rush_tds']} TD" if rb else "—",
+            "rec":  f"{wr['abbr']}: {wr['recs']} rec, {wr['rec_yds']} yds, {wr['rec_tds']} TD" if wr else "—",
+        }
+
+    win_ab = home if true_sim["home_score"] >= true_sim["away_score"] else away
+    win_players = [v for v in true_stats.values() if v["team"] == win_ab]
+    mvp_p = max(
+        win_players,
+        key=lambda r: r["pass_yds"] * 0.04 + r["pass_tds"] * 4.5 + (r["rush_yds"] + r["rec_yds"]) * 0.1 + (r["rush_tds"] + r["rec_tds"]) * 6.0 - r["ints"] * 2.5,
+        default=None,
+    )
+    if mvp_p:
+        if mvp_p["pos"] == "QB":
+            mvp_line = f"{mvp_p['abbr']} ({win_ab}) • {mvp_p['pass_yds']} Pass Yds, {mvp_p['pass_tds']} TD"
+        else:
+            tot_y = mvp_p["rush_yds"] + mvp_p["rec_yds"]
+            tot_t = mvp_p["rush_tds"] + mvp_p["rec_tds"]
+            mvp_line = f"{mvp_p['abbr']} ({win_ab}) • {tot_y} Total Yds, {tot_t} TD"
+    else:
+        mvp_line = f"{win_ab} Offense"
+
+    final_summary = {
+        "winner": win_ab,
+        "away_q": true_sim["q_scores"][away][:5 if true_sim["has_ot"] else 4],
+        "home_q": true_sim["q_scores"][home][:5 if true_sim["has_ot"] else 4],
+        "has_ot": true_sim["has_ot"],
+        "away_leaders": _team_leaders(away),
+        "home_leaders": _team_leaders(home),
+        "mvp": mvp_line,
+    }
+
+    # ---- BUILD CONSERVATIVE SIM-ONLY ALT-LINE PARLAY POOL (SGP-LEGAL, UP TO 16+ LEGS) ----
+    # Strictly FanDuel/DraftKings SGP-legal markets (no Carries, Completions, Pass Att, or INTs)
+    candidates = []
+    for pid, pinfo in roster_objs.items():
+        ts = true_stats.get(pid) or {}
+        pos = pinfo["pos"]
+        tm = pinfo["team"]
+        abbr = pinfo["abbr"]
+        full_nm = pinfo["name"]
+
+        checks = []
+        if pos == "QB":
+            checks = [
+                ("pass_yds", "Pass Yds", float(ts.get("pass_yds", 0))),
+                ("pass_tds", "Pass TDs", float(ts.get("pass_tds", 0))),
+                ("rush_yds", "Rush Yds", float(ts.get("rush_yds", 0))),
+            ]
+        elif pos == "RB":
+            checks = [
+                ("rush_yds", "Rush Yds", float(ts.get("rush_yds", 0))),
+                ("rec_yds",  "Rec Yds",  float(ts.get("rec_yds", 0))),
+                ("recs",     "Recs",     float(ts.get("recs", 0))),
+            ]
+        else:
+            checks = [
+                ("rec_yds",  "Rec Yds",  float(ts.get("rec_yds", 0))),
+                ("recs",     "Recs",     float(ts.get("recs", 0))),
+            ]
+
+        for sk, disp_stat, t_val in checks:
+            if t_val <= 0:
+                continue
+            s_vals = dist_map[(pid, sk)]
+            rung, hr = _snap_conservative_alt(t_val, s_vals, sk)
+            if rung is None or hr < 0.35:
+                continue
+            rung_int = int(round(rung))
+            unit_lbl = "Pass TD" if (sk == "pass_tds" and rung_int == 1) else disp_stat
+            label = f"{abbr} {rung_int}+ {unit_lbl}"
+            # Bitmask of which of the 1,000 sims hit this leg (for exact joint correlation)
+            hits_arr = [1 if v >= rung else 0 for v in s_vals]
+            candidates.append({
+                "id": f"sim_alt_{pid}_{sk}_{rung_int}",
+                "conflict_key": f"sim_alt_{pid}_{sk}",
+                "pid": pid,
+                "player": full_nm,
+                "abbr": abbr,
+                "team": tm,
+                "pos": pos,
+                "market": f"{disp_stat} (Alt)",
+                "stat_key": sk,
+                "alt_line": rung_int,
+                "true_sim_val": int(round(t_val)),
+                "label": label,
+                "sim_hit_rate": round(hr, 4),
+                "fair_odds": _prob_to_american(hr),
+                "hits_arr": hits_arr,
+                "is_game": False,
+            })
+
+        # Anytime TD candidate for players who scored in the True Sim (great for 10-16 leg expansions)
+        td_true = int(ts.get("rush_tds", 0) + ts.get("rec_tds", 0))
+        if td_true >= 1:
+            s_vals = dist_map[(pid, "anytime_td")]
+            hr = sum(1 for v in s_vals if v >= 1) / max(1, n_sims)
+            if hr >= 0.25:
+                candidates.append({
+                    "id": f"sim_alt_{pid}_atd_1",
+                    "conflict_key": f"sim_alt_{pid}_atd",
+                    "pid": pid,
+                    "player": full_nm,
+                    "abbr": abbr,
+                    "team": tm,
+                    "pos": pos,
+                    "market": "Anytime TD",
+                    "stat_key": "anytime_td",
+                    "alt_line": 1,
+                    "true_sim_val": td_true,
+                    "label": f"{abbr} Anytime TD",
+                    "sim_hit_rate": round(hr, 4),
+                    "fair_odds": _prob_to_american(hr),
+                    "hits_arr": [1 if v >= 1 else 0 for v in s_vals],
+                    "is_game": False,
+                })
+
+    # Add 2 conservative Game-Level Alt Legs (Alt Spread for True Sim winner + Alt Total Over)
+    win_margin_true = (true_sim["home_score"] - true_sim["away_score"]) if win_ab == home else (true_sim["away_score"] - true_sim["home_score"])
+    # Pick conservative alt spread like +6.5 or +3.5 that hits ~75-85% of sims
+    for alt_sp in (3.5, 6.5, 9.5):
+        sp_hits = [
+            1 if ((home_scores[i] - away_scores[i] + alt_sp) > 0 if win_ab == home else (away_scores[i] - home_scores[i] + alt_sp) > 0) else 0
+            for i in range(n_sims)
+        ]
+        hr = sum(sp_hits) / n_sims
+        if hr >= 0.70:
+            candidates.append({
+                "id": f"sim_alt_sp_{win_ab}_{alt_sp}",
+                "conflict_key": f"sim_alt_game_spread",
+                "pid": f"GAME_SP_{win_ab}",
+                "player": f"{win_ab} Alt Spread",
+                "abbr": win_ab,
+                "team": win_ab,
+                "pos": "GAME",
+                "market": "Alt Spread",
+                "stat_key": "spread",
+                "alt_line": alt_sp,
+                "true_sim_val": int(win_margin_true),
+                "label": f"{win_ab} +{alt_sp:.1f} (Alt Spread)",
+                "sim_hit_rate": round(hr, 4),
+                "fair_odds": _prob_to_american(hr),
+                "hits_arr": sp_hits,
+                "is_game": True,
+            })
+            break
+
+    true_tot = true_sim["away_score"] + true_sim["home_score"]
+    alt_tot_line = max(24.5, round((true_tot * 0.72) * 2.0) / 2.0)
+    if alt_tot_line == int(alt_tot_line):
+        alt_tot_line -= 0.5
+    tot_hits = [1 if (away_scores[i] + home_scores[i]) > alt_tot_line else 0 for i in range(n_sims)]
+    tot_hr = sum(tot_hits) / n_sims
+    if tot_hr >= 0.65:
+        candidates.append({
+            "id": f"sim_alt_tot_over_{alt_tot_line}",
+            "conflict_key": "sim_alt_game_total",
+            "pid": "GAME_TOT",
+            "player": "Alt Game Total",
+            "abbr": "TOTAL",
+            "team": home,
+            "pos": "GAME",
+            "market": "Alt Total",
+            "stat_key": "total",
+            "alt_line": alt_tot_line,
+            "true_sim_val": int(true_tot),
+            "label": f"Over {alt_tot_line:.1f} Total Pts (Alt)",
+            "sim_hit_rate": round(tot_hr, 4),
+            "fair_odds": _prob_to_american(tot_hr),
+            "hits_arr": tot_hits,
+            "is_game": True,
+        })
+
+    # Order candidates smartly: prioritize unique players on the top legs (so 3-6 leg builds
+    # don't double-count the same player), then fill out up to 16+ legs strictly by 1,000-sim Hit Rate!
+    candidates.sort(key=lambda x: (x["sim_hit_rate"], not x["is_game"]), reverse=True)
+    primary_legs = []
+    secondary_legs = []
+    seen_pids = set()
+    for c in candidates:
+        if c["pid"] not in seen_pids:
+            primary_legs.append(c)
+            seen_pids.add(c["pid"])
+        else:
+            secondary_legs.append(c)
+    ordered_parlay_pool = (primary_legs + secondary_legs)[:16]
+
+    # Pre-compute exact correlated joint hit rates across 1,000 sims for leg counts 1..len
+    joint_hit_by_n = {}
+    running_mask = [1] * n_sims
+    for idx, leg in enumerate(ordered_parlay_pool, start=1):
+        h_arr = leg["hits_arr"]
+        running_mask = [running_mask[j] & h_arr[j] for j in range(n_sims)]
+        joint_hit_by_n[idx] = round(sum(running_mask) / max(1, n_sims), 4)
+
+    # Strip heavy hits_arr before caching return dict
+    clean_parlay_pool = [{k: v for k, v in c.items() if k != "hits_arr"} for c in ordered_parlay_pool]
+
+    # Standard prop hit rates across all 1,000 sims
     prop_summary = []
     for idx, tp in enumerate(tracked_props):
         hit_pct = 100.0 * prop_hits[idx] / max(1, n_sims)
@@ -861,17 +1177,20 @@ def run_monte_carlo_suite(
         "n_sims": n_sims,
         "away_win_pct": round(100.0 * away_wins / max(1, n_sims), 1),
         "home_win_pct": round(100.0 * home_wins / max(1, n_sims), 1),
-        "avg_away": round(float(np.mean(away_scores)), 1),
-        "avg_home": round(float(np.mean(home_scores)), 1),
+        "avg_away": round(avg_a, 1),
+        "avg_home": round(avg_h, 1),
         "home_cover_pct": round(100.0 * home_covers / max(1, n_sims), 1),
         "over_pct": round(100.0 * overs / max(1, n_sims), 1),
-        "seeds_by_filter": seeds_by_filter,
+        "true_sim": true_sim,
+        "final_summary": final_summary,
         "prop_summary": prop_summary,
+        "parlay_pool": clean_parlay_pool,
+        "joint_hit_by_n": joint_hit_by_n,
     }
 
 
 # ==============================================================================
-# 4. ROTOBOT-STYLE INTERACTIVE DIGITAL FIELD & SCRUBBER COMPONENT
+# 5. ROTOBOT-STYLE LARGE DIGITAL FIELD (COIN TOSS + PLAYS + FINAL BOX SCORE)
 # ==============================================================================
 _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="en">
@@ -880,14 +1199,14 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <style>
   * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-  body { background: #0B1220; color: #F8FAFC; overflow-x: hidden; padding: 4px 2px 10px 2px; }
+  body { background: #0B1220; color: #F8FAFC; overflow-x: hidden; padding: 2px 2px 10px 2px; }
 
   .sim-shell {
     background: linear-gradient(180deg, #0F172A 0%, #0B1220 100%);
     border: 1px solid #1E293B;
     border-radius: 16px;
     overflow: hidden;
-    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.5);
   }
 
   /* Broadcast Scorebug */
@@ -900,50 +1219,49 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     background: linear-gradient(135deg, #111827 0%, #0F172A 100%);
     border-bottom: 1px solid #1E293B;
   }
-  .tm-side { display: flex; align-items: center; gap: 9px; }
+  .tm-side { display: flex; align-items: center; gap: 10px; }
   .tm-side.home { justify-content: flex-end; text-align: right; }
-  .tm-logo { width: 36px; height: 36px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.6)); }
-  .tm-abbr { font-size: 0.96rem; font-weight: 900; letter-spacing: 0.03em; display: flex; align-items: center; gap: 5px; }
+  .tm-logo { width: 40px; height: 40px; object-fit: contain; filter: drop-shadow(0 2px 6px rgba(0,0,0,0.65)); }
+  .tm-abbr { font-size: 1.05rem; font-weight: 900; letter-spacing: 0.03em; display: flex; align-items: center; gap: 5px; }
   .tm-side.home .tm-abbr { justify-content: flex-end; }
-  .tm-name { font-size: 0.72rem; color: #94A3B8; font-weight: 600; }
-  .tm-score { font-size: 1.75rem; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; padding: 0 4px; }
-  .poss-dot { width: 8px; height: 8px; border-radius: 50%; background: #FACC15; box-shadow: 0 0 8px #FACC15; display: none; }
+  .tm-name { font-size: 0.75rem; color: #94A3B8; font-weight: 600; }
+  .tm-score { font-size: 1.95rem; font-weight: 900; font-variant-numeric: tabular-nums; line-height: 1; padding: 0 4px; }
+  .poss-dot { width: 9px; height: 9px; border-radius: 50%; background: #FACC15; box-shadow: 0 0 8px #FACC15; display: none; }
   .poss-dot.active { display: inline-block; }
 
-  .bug-center { text-align: center; min-width: 112px; }
+  .bug-center { text-align: center; min-width: 122px; }
   .bug-clock {
     display: inline-block;
     background: #1E293B;
     border: 1px solid #334155;
     border-radius: 999px;
-    padding: 3px 10px;
-    font-size: 0.76rem;
-    font-weight: 800;
+    padding: 4px 12px;
+    font-size: 0.80rem;
+    font-weight: 900;
     color: #38BDF8;
     font-variant-numeric: tabular-nums;
   }
-  .bug-down { font-size: 0.74rem; color: #E2E8F0; font-weight: 700; margin-top: 4px; }
-  .bug-wx { font-size: 0.68rem; color: #94A3B8; margin-top: 2px; }
+  .bug-down { font-size: 0.78rem; color: #E2E8F0; font-weight: 800; margin-top: 4px; }
+  .bug-wx { font-size: 0.70rem; color: #94A3B8; margin-top: 2px; }
 
   /* Live Win Prob Bar */
   .wp-wrap { padding: 6px 14px 8px 14px; background: #0D1526; border-bottom: 1px solid #1E293B; }
-  .wp-labels { display: flex; justify-content: space-between; font-size: 0.71rem; font-weight: 800; color: #CBD5E1; margin-bottom: 4px; }
-  .wp-track { height: 7px; border-radius: 999px; overflow: hidden; display: flex; background: #1E293B; }
-  .wp-away { height: 100%; transition: width 0.35s ease; }
-  .wp-home { height: 100%; transition: width 0.35s ease; }
+  .wp-labels { display: flex; justify-content: space-between; font-size: 0.74rem; font-weight: 800; color: #CBD5E1; margin-bottom: 4px; }
+  .wp-track { height: 8px; border-radius: 999px; overflow: hidden; display: flex; background: #1E293B; }
+  .wp-away, .wp-home { height: 100%; transition: width 0.35s ease; }
 
-  /* Field Canvas Container */
-  .field-wrap { position: relative; width: 100%; background: #071A12; padding: 6px 8px; }
+  /* Large Field Canvas Container */
+  .field-wrap { position: relative; width: 100%; background: #061810; padding: 6px 6px; }
   canvas#fieldCanvas {
     display: block;
     width: 100%;
-    aspect-ratio: 900 / 440;
+    aspect-ratio: 960 / 540;
     border-radius: 10px;
     background: #0B3B24;
     border: 1px solid #1F4E37;
   }
 
-  /* Current Play Banner */
+  /* Current Play Callout */
   .play-banner {
     display: flex;
     align-items: center;
@@ -953,14 +1271,14 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     background: #111C2F;
     border-top: 1px solid #1E293B;
     border-bottom: 1px solid #1E293B;
-    min-height: 50px;
+    min-height: 54px;
   }
-  .play-desc { font-size: 0.85rem; font-weight: 700; color: #F8FAFC; line-height: 1.35; }
+  .play-desc { font-size: 0.88rem; font-weight: 700; color: #F8FAFC; line-height: 1.38; }
   .play-pill {
     flex-shrink: 0;
-    padding: 4px 9px;
+    padding: 5px 11px;
     border-radius: 999px;
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     font-weight: 900;
     text-transform: uppercase;
     letter-spacing: 0.03em;
@@ -972,15 +1290,15 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
   .play-pill.to { background: rgba(248,113,113,0.20); color: #F87171; border-color: rgba(248,113,113,0.5); }
   .play-pill.fg { background: rgba(250,204,21,0.18); color: #FACC15; border-color: rgba(250,204,21,0.5); }
 
-  /* Draggable Timeline Scrubber & Controls */
+  /* Timeline Scrubber & Controls */
   .controls { padding: 10px 14px 12px 14px; background: #0D1526; border-bottom: 1px solid #1E293B; }
   .scrub-wrap { position: relative; padding: 6px 0 10px 0; }
-  .scrub-markers { position: relative; height: 8px; margin-bottom: 2px; }
+  .scrub-markers { position: relative; height: 9px; margin-bottom: 2px; }
   .mk-dot {
     position: absolute;
     top: 1px;
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     transform: translateX(-50%);
     pointer-events: none;
@@ -989,7 +1307,7 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     -webkit-appearance: none;
     appearance: none;
     width: 100%;
-    height: 7px;
+    height: 8px;
     border-radius: 999px;
     background: #1E293B;
     outline: none;
@@ -997,12 +1315,12 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   input[type="range"]#scrubber::-webkit-slider-thumb {
     -webkit-appearance: none;
-    width: 18px;
-    height: 18px;
+    width: 20px;
+    height: 20px;
     border-radius: 50%;
     background: #00E676;
     border: 2px solid #0B1220;
-    box-shadow: 0 0 10px rgba(0,230,118,0.7);
+    box-shadow: 0 0 10px rgba(0,230,118,0.75);
     cursor: grab;
   }
   .ctrl-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
@@ -1012,8 +1330,8 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     color: #F8FAFC;
     border: 1px solid #334155;
     border-radius: 9px;
-    padding: 6px 11px;
-    font-size: 0.78rem;
+    padding: 7px 12px;
+    font-size: 0.80rem;
     font-weight: 800;
     cursor: pointer;
     transition: all 0.15s ease;
@@ -1021,15 +1339,15 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
   .cbtn:hover { background: #334155; }
   .cbtn.primary { background: #00E676; color: #052E16; border-color: #00E676; }
   .cbtn.active { background: #38BDF8; color: #082F49; border-color: #38BDF8; }
-  .play-counter { font-size: 0.74rem; color: #94A3B8; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .play-counter { font-size: 0.76rem; color: #94A3B8; font-weight: 700; font-variant-numeric: tabular-nums; }
 
   /* Tabs: Play-by-Play & Live Box Score */
   .sub-tabs { display: flex; border-bottom: 1px solid #1E293B; background: #0F172A; }
   .stab {
     flex: 1;
-    padding: 9px;
+    padding: 10px;
     text-align: center;
-    font-size: 0.80rem;
+    font-size: 0.83rem;
     font-weight: 800;
     color: #94A3B8;
     cursor: pointer;
@@ -1037,10 +1355,9 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
   .stab.active { color: #00E676; border-bottom-color: #00E676; background: rgba(0,230,118,0.06); }
 
-  .panel { display: none; max-height: 295px; overflow-y: auto; padding: 8px 10px; background: #0B1220; }
+  .panel { display: none; max-height: 290px; overflow-y: auto; padding: 8px 10px; background: #0B1220; }
   .panel.active { display: block; }
 
-  /* Play-by-Play List */
   .pbp-item {
     display: flex;
     align-items: flex-start;
@@ -1049,21 +1366,20 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     border-radius: 8px;
     border-bottom: 1px solid rgba(30,41,59,0.6);
     cursor: pointer;
-    font-size: 0.79rem;
+    font-size: 0.81rem;
   }
   .pbp-item:hover { background: rgba(56,189,248,0.08); }
   .pbp-item.curr { background: rgba(0,230,118,0.13); border: 1px solid rgba(0,230,118,0.4); }
-  .pbp-time { flex-shrink: 0; width: 62px; font-size: 0.71rem; font-weight: 800; color: #38BDF8; font-variant-numeric: tabular-nums; }
+  .pbp-time { flex-shrink: 0; width: 64px; font-size: 0.73rem; font-weight: 800; color: #38BDF8; font-variant-numeric: tabular-nums; }
   .pbp-txt { color: #E2E8F0; line-height: 1.35; flex: 1; }
-  .pbp-sc { flex-shrink: 0; font-size: 0.71rem; font-weight: 800; color: #94A3B8; font-variant-numeric: tabular-nums; }
+  .pbp-sc { flex-shrink: 0; font-size: 0.73rem; font-weight: 800; color: #94A3B8; font-variant-numeric: tabular-nums; }
 
-  /* Box Score Tables */
   .box-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
-  @media (min-width: 680px) { .box-grid { grid-template-columns: 1fr 1fr; } }
-  .box-card { background: #0F172A; border: 1px solid #1E293B; border-radius: 10px; padding: 8px 10px; }
-  .box-hdr { font-size: 0.80rem; font-weight: 900; margin-bottom: 6px; display: flex; justify-content: space-between; }
-  .box-sec { font-size: 0.68rem; font-weight: 800; color: #94A3B8; text-transform: uppercase; margin: 6px 0 3px 0; }
-  table.btbl { width: 100%; border-collapse: collapse; font-size: 0.74rem; }
+  @media (min-width: 660px) { .box-grid { grid-template-columns: 1fr 1fr; } }
+  .box-card { background: #0F172A; border: 1px solid #1E293B; border-radius: 10px; padding: 9px 11px; }
+  .box-hdr { font-size: 0.84rem; font-weight: 900; margin-bottom: 6px; display: flex; justify-content: space-between; }
+  .box-sec { font-size: 0.70rem; font-weight: 800; color: #94A3B8; text-transform: uppercase; margin: 6px 0 3px 0; }
+  table.btbl { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
   table.btbl th { text-align: right; color: #64748B; font-weight: 700; padding: 2px 4px; border-bottom: 1px solid #1E293B; }
   table.btbl th:first-child, table.btbl td:first-child { text-align: left; }
   table.btbl td { text-align: right; padding: 3px 4px; color: #E2E8F0; font-variant-numeric: tabular-nums; }
@@ -1071,7 +1387,6 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
 <div class="sim-shell">
-  <!-- SCOREBUG -->
   <div class="scorebug">
     <div class="tm-side away">
       <img id="awayLogo" class="tm-logo" src="" alt="" />
@@ -1082,9 +1397,9 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
       <div id="awayScore" class="tm-score">0</div>
     </div>
     <div class="bug-center">
-      <div id="bugClock" class="bug-clock">Q1 • 15:00</div>
-      <div id="bugDown" class="bug-down">KICKOFF</div>
-      <div id="bugWx" class="bug-wx">Sim #1 of 500</div>
+      <div id="bugClock" class="bug-clock">PREGAME</div>
+      <div id="bugDown" class="bug-down">COIN TOSS</div>
+      <div id="bugWx" class="bug-wx">True Consensus Sim</div>
     </div>
     <div class="tm-side home">
       <div id="homeScore" class="tm-score">0</div>
@@ -1096,7 +1411,6 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- LIVE WIN PROBABILITY -->
   <div class="wp-wrap">
     <div class="wp-labels">
       <span id="wpAwayTxt">AWY 50%</span>
@@ -1109,18 +1423,15 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- ANIMATED DIGITAL FIELD -->
   <div class="field-wrap">
     <canvas id="fieldCanvas"></canvas>
   </div>
 
-  <!-- CURRENT PLAY CALLOUT -->
   <div class="play-banner">
-    <div id="playDesc" class="play-desc">Press Play or drag the timeline below to watch every snap.</div>
-    <div id="playPill" class="play-pill">READY</div>
+    <div id="playDesc" class="play-desc">Coin toss underway — drag the timeline anytime to jump to any play or Final Box Score.</div>
+    <div id="playPill" class="play-pill">COIN TOSS</div>
   </div>
 
-  <!-- DRAGGABLE TIMELINE & PLAYBACK CONTROLS -->
   <div class="controls">
     <div class="scrub-wrap">
       <div id="scrubMarkers" class="scrub-markers"></div>
@@ -1129,9 +1440,9 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     <div class="ctrl-row">
       <div class="btn-grp">
         <button class="cbtn" id="btnPrev" title="Previous Play">⏮</button>
-        <button class="cbtn primary" id="btnPlay">▶ Play</button>
+        <button class="cbtn primary" id="btnPlay">⏸ Pause</button>
         <button class="cbtn" id="btnNext" title="Next Play">⏭</button>
-        <button class="cbtn" id="btnEnd" title="Jump to Final">⚡ Final</button>
+        <button class="cbtn" id="btnEnd" title="Final Box Score">🏆 Final Box</button>
       </div>
       <div class="btn-grp">
         <button class="cbtn active" data-spd="1">1x</button>
@@ -1142,7 +1453,6 @@ _SIM_HTML_TEMPLATE = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- LIVE PLAY-BY-PLAY & BOX SCORE -->
   <div class="sub-tabs">
     <div class="stab active" data-tab="pbp">📋 Live Play-by-Play</div>
     <div class="stab" data-tab="box">📊 Live Box Score</div>
@@ -1156,8 +1466,8 @@ const SIM = __SIM_DATA__;
 const PLAYS = SIM.plays || [];
 const AWAY = SIM.away;
 const HOME = SIM.home;
+const FSUM = SIM.final_summary || {};
 
-// DOM refs
 const canvas = document.getElementById("fieldCanvas");
 const ctx = canvas.getContext("2d");
 const scrubber = document.getElementById("scrubber");
@@ -1168,7 +1478,18 @@ const btnEnd = document.getElementById("btnEnd");
 const pbpPanel = document.getElementById("panel-pbp");
 const boxPanel = document.getElementById("panel-box");
 
-// Populate static team UI
+// Safe rounded rectangle helper
+function drawRoundRect(x, y, w, h, r) {
+  const rad = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
+  ctx.closePath();
+}
+
 document.getElementById("awayLogo").src = AWAY.logo;
 document.getElementById("homeLogo").src = HOME.logo;
 document.getElementById("awayAbbr").textContent = AWAY.abbr;
@@ -1179,36 +1500,32 @@ document.getElementById("wpAwayBar").style.background = AWAY.color1;
 document.getElementById("wpHomeBar").style.background = HOME.color1;
 document.getElementById("bugWx").textContent = SIM.sim_label + " • " + SIM.wx_label;
 
-// Preload logos for endzone watermarks
 const awayImg = new Image(); awayImg.crossOrigin = "anonymous"; awayImg.src = AWAY.logo;
 const homeImg = new Image(); homeImg.crossOrigin = "anonymous"; homeImg.src = HOME.logo;
 
-// Scrubber setup + TD/FG/TO markers
 scrubber.max = Math.max(0, PLAYS.length - 1);
 const mkHost = document.getElementById("scrubMarkers");
 PLAYS.forEach((pl, idx) => {
-  if (pl.td || pl.to || pl.type === "fg_good") {
+  if (pl.td || pl.to || pl.type === "fg_good" || pl.type === "coin_toss" || pl.type === "final_box") {
     const dot = document.createElement("div");
     dot.className = "mk-dot";
     dot.style.left = (PLAYS.length > 1 ? (idx / (PLAYS.length - 1)) * 100 : 0) + "%";
-    dot.style.background = pl.td ? "#00E676" : (pl.to ? "#F87171" : "#FACC15");
+    dot.style.background = pl.td ? "#00E676" : (pl.to ? "#F87171" : (pl.type === "coin_toss" || pl.type === "final_box" ? "#38BDF8" : "#FACC15"));
     mkHost.appendChild(dot);
   }
 });
 
-// Build Play-by-Play DOM once
 const pbpNodes = [];
 PLAYS.forEach((pl, idx) => {
   const row = document.createElement("div");
   row.className = "pbp-item";
-  const qStr = pl.qtr <= 4 ? ("Q" + pl.qtr) : "OT";
-  row.innerHTML = `<div class="pbp-time">${qStr} ${pl.clock}</div><div class="pbp-txt">${pl.desc}</div><div class="pbp-sc">${AWAY.abbr} ${pl.away_sc}-${pl.home_sc} ${HOME.abbr}</div>`;
+  const qStr = pl.type === "coin_toss" ? "TOSS" : (pl.type === "final_box" ? "FINAL" : (pl.qtr <= 4 ? ("Q" + pl.qtr) : "OT"));
+  row.innerHTML = `<div class="pbp-time">${qStr} ${pl.type === "coin_toss" || pl.type === "final_box" ? "" : pl.clock}</div><div class="pbp-txt">${pl.desc}</div><div class="pbp-sc">${AWAY.abbr} ${pl.away_sc}-${pl.home_sc} ${HOME.abbr}</div>`;
   row.onclick = () => { jumpToPlay(idx, false); };
   pbpPanel.appendChild(row);
   pbpNodes.push(row);
 });
 
-// Tabs
 document.querySelectorAll(".stab").forEach(tab => {
   tab.onclick = () => {
     document.querySelectorAll(".stab").forEach(t => t.classList.remove("active"));
@@ -1218,26 +1535,24 @@ document.querySelectorAll(".stab").forEach(tab => {
   };
 });
 
-// Weather particles (rain / snow / wind)
-const wxParts = Array.from({length: 55}, () => ({
-  x: Math.random() * 900,
-  y: Math.random() * 440,
+const wxParts = Array.from({length: 60}, () => ({
+  x: Math.random() * 960,
+  y: Math.random() * 540,
   spd: 2.5 + Math.random() * 4.5,
-  sz: 1.5 + Math.random() * 2.5
+  sz: 1.8 + Math.random() * 2.5
 }));
 
-// Playback state
 let curIdx = 0;
-let playT = 0.0;       // 0..1 progress inside current play
+let playT = 0.0;
 let isPlaying = true;
 let speedMult = 1;
 let lastTs = performance.now();
 
-// Field geometry (logical 900 x 440)
-const W = 900, H = 440;
-const PAD_X = 24, PAD_Y = 22;
-const FW = W - PAD_X * 2;   // 852 -> 120 yards => 7.1 px/yd
-const FH = H - PAD_Y * 2;   // 396
+// LARGER LOGICAL FIELD GEOMETRY (960 x 540) FOR EASY READING
+const W = 960, H = 540;
+const PAD_X = 16, PAD_Y = 16;
+const FW = W - PAD_X * 2;
+const FH = H - PAD_Y * 2;
 function ydToX(absYd) { return PAD_X + ((absYd + 10) / 120) * FW; }
 function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function lerp(a, b, t) { return a + (b - a) * t; }
@@ -1246,8 +1561,8 @@ function easeOut(t) { return 1 - Math.pow(1 - clamp(t, 0, 1), 3); }
 function resizeCanvas() {
   const rect = canvas.getBoundingClientRect();
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  canvas.width = Math.max(300, Math.round(rect.width * dpr));
-  canvas.height = Math.max(146, Math.round(rect.height * dpr));
+  canvas.width = Math.max(320, Math.round(rect.width * dpr));
+  canvas.height = Math.max(180, Math.round(rect.height * dpr));
 }
 window.addEventListener("resize", resizeCanvas);
 resizeCanvas();
@@ -1282,18 +1597,27 @@ function updateBoxScore(pl) {
 function syncUI(idx) {
   if (!PLAYS.length) return;
   const pl = PLAYS[idx];
-  const isFinal = (idx === PLAYS.length - 1 && playT >= 0.95);
   document.getElementById("awayScore").textContent = pl.away_sc;
   document.getElementById("homeScore").textContent = pl.home_sc;
-  const qStr = pl.qtr <= 4 ? ("Q" + pl.qtr) : "OT";
-  document.getElementById("bugClock").textContent = isFinal ? "FINAL" : `${qStr} • ${pl.clock}`;
-  document.getElementById("bugDown").textContent = pl.type === "kickoff"
-    ? "KICKOFF"
-    : `${ordDown(pl.down)} & ${pl.togo} • ${pl.spot}`;
-  document.getElementById("awayPoss").classList.toggle("active", pl.poss === AWAY.abbr);
-  document.getElementById("homePoss").classList.toggle("active", pl.poss === HOME.abbr);
 
-  const hWp = clamp(pl.home_wp, 1, 99);
+  if (pl.type === "coin_toss") {
+    document.getElementById("bugClock").textContent = "PREGAME";
+    document.getElementById("bugDown").textContent = "🪙 COIN TOSS";
+  } else if (pl.type === "final_box") {
+    document.getElementById("bugClock").textContent = "FINAL";
+    document.getElementById("bugDown").textContent = "🏆 BOX SCORE";
+  } else {
+    const qStr = pl.qtr <= 4 ? ("Q" + pl.qtr) : "OT";
+    document.getElementById("bugClock").textContent = `${qStr} • ${pl.clock}`;
+    document.getElementById("bugDown").textContent = pl.type === "kickoff"
+      ? "KICKOFF"
+      : `${ordDown(pl.down)} & ${pl.togo} • ${pl.spot}`;
+  }
+
+  document.getElementById("awayPoss").classList.toggle("active", pl.type !== "coin_toss" && pl.type !== "final_box" && pl.poss === AWAY.abbr);
+  document.getElementById("homePoss").classList.toggle("active", pl.type !== "coin_toss" && pl.type !== "final_box" && pl.poss === HOME.abbr);
+
+  const hWp = clamp(pl.home_wp, 0, 100);
   const aWp = (100 - hWp).toFixed(1);
   document.getElementById("wpAwayTxt").textContent = `${AWAY.abbr} ${aWp}%`;
   document.getElementById("wpHomeTxt").textContent = `${HOME.abbr} ${hWp.toFixed(1)}%`;
@@ -1303,15 +1627,13 @@ function syncUI(idx) {
   document.getElementById("playDesc").textContent = pl.desc;
   const pill = document.getElementById("playPill");
   pill.textContent = pl.result;
-  pill.className = "play-pill" + (pl.td ? " td" : (pl.to || pl.type === "sack" ? " to" : (pl.type === "fg_good" ? " fg" : "")));
+  pill.className = "play-pill" + (pl.td || pl.type === "final_box" ? " td" : (pl.to || pl.type === "sack" ? " to" : (pl.type === "fg_good" || pl.type === "coin_toss" ? " fg" : "")));
 
   scrubber.value = idx;
   document.getElementById("playCounter").textContent = `Play ${idx + 1} / ${PLAYS.length}`;
 
   pbpNodes.forEach((n, i) => n.classList.toggle("curr", i === idx));
-  if (pbpNodes[idx]) {
-    pbpNodes[idx].scrollIntoView({ block: "nearest", behavior: "smooth" });
-  }
+  if (pbpNodes[idx]) pbpNodes[idx].scrollIntoView({ block: "nearest", behavior: "smooth" });
   updateBoxScore(pl);
 }
 
@@ -1323,9 +1645,7 @@ function jumpToPlay(idx, keepPlaying = false) {
   syncUI(curIdx);
 }
 
-scrubber.addEventListener("input", () => {
-  jumpToPlay(parseInt(scrubber.value, 10), false);
-});
+scrubber.addEventListener("input", () => jumpToPlay(parseInt(scrubber.value, 10), false));
 btnPlay.onclick = () => {
   if (curIdx >= PLAYS.length - 1 && playT >= 0.99) { curIdx = 0; playT = 0; }
   isPlaying = !isPlaying;
@@ -1333,7 +1653,13 @@ btnPlay.onclick = () => {
 };
 btnPrev.onclick = () => jumpToPlay(curIdx - 1, false);
 btnNext.onclick = () => jumpToPlay(curIdx + 1, false);
-btnEnd.onclick = () => { curIdx = Math.max(0, PLAYS.length - 1); playT = 0.99; isPlaying = false; btnPlay.textContent = "▶ Play"; syncUI(curIdx); };
+btnEnd.onclick = () => {
+  curIdx = Math.max(0, PLAYS.length - 1);
+  playT = 0.0;
+  isPlaying = false;
+  btnPlay.textContent = "↺ Replay";
+  syncUI(curIdx);
+};
 
 document.querySelectorAll("[data-spd]").forEach(b => {
   b.onclick = () => {
@@ -1343,124 +1669,118 @@ document.querySelectorAll("[data-spd]").forEach(b => {
   };
 });
 
-// ---- CANVAS DRAWING HELPERS ----
+// ---- FIELD RENDERER ----
 function drawField(pl, t) {
-  // Grass stripes
   for (let y = 0; y < 100; y += 5) {
     const x1 = ydToX(y), x2 = ydToX(y + 5);
-    ctx.fillStyle = (y / 5) % 2 === 0 ? "#0D472A" : "#0B3D24";
+    ctx.fillStyle = (y / 5) % 2 === 0 ? "#0E4D2D" : "#0B4025";
     ctx.fillRect(x1, PAD_Y, x2 - x1, FH);
   }
 
-  // Left Endzone (Away) & Right Endzone (Home)
   const ezW = ydToX(0) - ydToX(-10);
   ctx.fillStyle = AWAY.color1;
-  ctx.globalAlpha = (pl && pl.td && pl.poss === HOME.abbr) ? (0.75 + 0.25 * Math.sin(t * 25)) : 0.85;
+  ctx.globalAlpha = (pl && pl.td && pl.poss === HOME.abbr) ? (0.75 + 0.25 * Math.sin(t * 25)) : 0.88;
   ctx.fillRect(ydToX(-10), PAD_Y, ezW, FH);
 
   ctx.fillStyle = HOME.color1;
-  ctx.globalAlpha = (pl && pl.td && pl.poss === AWAY.abbr) ? (0.75 + 0.25 * Math.sin(t * 25)) : 0.85;
+  ctx.globalAlpha = (pl && pl.td && pl.poss === AWAY.abbr) ? (0.75 + 0.25 * Math.sin(t * 25)) : 0.88;
   ctx.fillRect(ydToX(100), PAD_Y, ezW, FH);
   ctx.globalAlpha = 1;
 
-  // Watermark endzone logos
   if (awayImg.complete && awayImg.naturalWidth) {
-    ctx.save(); ctx.globalAlpha = 0.28;
-    ctx.drawImage(awayImg, ydToX(-10) + ezW/2 - 26, PAD_Y + FH/2 - 26, 52, 52);
+    ctx.save(); ctx.globalAlpha = 0.30;
+    ctx.drawImage(awayImg, ydToX(-10) + ezW/2 - 32, PAD_Y + FH/2 - 32, 64, 64);
     ctx.restore();
   }
   if (homeImg.complete && homeImg.naturalWidth) {
-    ctx.save(); ctx.globalAlpha = 0.28;
-    ctx.drawImage(homeImg, ydToX(100) + ezW/2 - 26, PAD_Y + FH/2 - 26, 52, 52);
+    ctx.save(); ctx.globalAlpha = 0.30;
+    ctx.drawImage(homeImg, ydToX(100) + ezW/2 - 32, PAD_Y + FH/2 - 32, 64, 64);
     ctx.restore();
   }
 
-  // Endzone rotated team names
   ctx.save();
-  ctx.fillStyle = "rgba(255,255,255,0.82)";
-  ctx.font = "900 18px sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.font = "900 22px sans-serif";
   ctx.textAlign = "center";
   ctx.translate(ydToX(-5), PAD_Y + FH / 2);
   ctx.rotate(-Math.PI / 2);
-  ctx.fillText(AWAY.name.toUpperCase(), 0, 6);
+  ctx.fillText(AWAY.name.toUpperCase(), 0, 8);
   ctx.restore();
 
   ctx.save();
-  ctx.fillStyle = "rgba(255,255,255,0.82)";
-  ctx.font = "900 18px sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.88)";
+  ctx.font = "900 22px sans-serif";
   ctx.textAlign = "center";
   ctx.translate(ydToX(105), PAD_Y + FH / 2);
   ctx.rotate(Math.PI / 2);
-  ctx.fillText(HOME.name.toUpperCase(), 0, 6);
+  ctx.fillText(HOME.name.toUpperCase(), 0, 8);
   ctx.restore();
 
-  // Outer field border
-  ctx.strokeStyle = "rgba(255,255,255,0.65)";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(255,255,255,0.72)";
+  ctx.lineWidth = 2.4;
   ctx.strokeRect(ydToX(-10), PAD_Y, ydToX(110) - ydToX(-10), FH);
 
-  // Yard lines & hash marks
   for (let y = 0; y <= 100; y += 5) {
     const x = ydToX(y);
-    ctx.strokeStyle = (y === 0 || y === 100) ? "#FFFFFF" : "rgba(255,255,255,0.28)";
-    ctx.lineWidth = (y === 0 || y === 100 || y === 50) ? 2.2 : 1;
+    ctx.strokeStyle = (y === 0 || y === 100) ? "#FFFFFF" : "rgba(255,255,255,0.30)";
+    ctx.lineWidth = (y === 0 || y === 100 || y === 50) ? 2.6 : 1.1;
     ctx.beginPath(); ctx.moveTo(x, PAD_Y); ctx.lineTo(x, PAD_Y + FH); ctx.stroke();
 
     if (y > 0 && y < 100 && y % 10 === 0) {
       const disp = y <= 50 ? y : 100 - y;
-      ctx.fillStyle = "rgba(255,255,255,0.34)";
-      ctx.font = "800 16px sans-serif";
+      ctx.fillStyle = "rgba(255,255,255,0.40)";
+      ctx.font = "900 21px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(String(disp), x, PAD_Y + 34);
-      ctx.fillText(String(disp), x, PAD_Y + FH - 20);
+      ctx.fillText(String(disp), x, PAD_Y + 42);
+      ctx.fillText(String(disp), x, PAD_Y + FH - 22);
     }
   }
-  // Hash marks
-  ctx.strokeStyle = "rgba(255,255,255,0.22)";
-  ctx.lineWidth = 1;
+
+  ctx.strokeStyle = "rgba(255,255,255,0.25)";
+  ctx.lineWidth = 1.2;
   for (let y = 1; y < 100; y++) {
     const x = ydToX(y);
     ctx.beginPath();
-    ctx.moveTo(x, PAD_Y + FH * 0.36); ctx.lineTo(x, PAD_Y + FH * 0.36 + 5);
-    ctx.moveTo(x, PAD_Y + FH * 0.64 - 5); ctx.lineTo(x, PAD_Y + FH * 0.64);
+    ctx.moveTo(x, PAD_Y + FH * 0.36); ctx.lineTo(x, PAD_Y + FH * 0.36 + 7);
+    ctx.moveTo(x, PAD_Y + FH * 0.64 - 7); ctx.lineTo(x, PAD_Y + FH * 0.64);
     ctx.stroke();
   }
 
-  // Midfield Colten Shield watermark
+  // Midfield Colten Shield
   ctx.save();
   ctx.beginPath();
-  ctx.arc(ydToX(50), PAD_Y + FH / 2, 28, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(15,23,42,0.52)";
+  ctx.arc(ydToX(50), PAD_Y + FH / 2, 36, 0, Math.PI * 2);
+  ctx.fillStyle = "rgba(15,23,42,0.58)";
   ctx.fill();
-  ctx.strokeStyle = "rgba(0,230,118,0.45)";
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = "rgba(0,230,118,0.55)";
+  ctx.lineWidth = 2.4;
   ctx.stroke();
-  ctx.fillStyle = "rgba(255,255,255,0.72)";
-  ctx.font = "900 10px sans-serif";
+  ctx.fillStyle = "rgba(255,255,255,0.80)";
+  ctx.font = "900 12px sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText("COLTEN", ydToX(50), PAD_Y + FH / 2 - 1);
+  ctx.fillText("COLTEN", ydToX(50), PAD_Y + FH / 2 - 2);
   ctx.fillStyle = "#00E676";
-  ctx.fillText("SIM", ydToX(50), PAD_Y + FH / 2 + 11);
+  ctx.fillText("SIM", ydToX(50), PAD_Y + FH / 2 + 14);
   ctx.restore();
 
-  // Yellow Goalposts
+  // Goalposts
   ctx.strokeStyle = "#FACC15";
-  ctx.lineWidth = 3;
-  [ydToX(-10) + 3, ydToX(110) - 3].forEach(gx => {
+  ctx.lineWidth = 3.5;
+  [ydToX(-10) + 4, ydToX(110) - 4].forEach(gx => {
     ctx.beginPath();
-    ctx.moveTo(gx, PAD_Y + FH/2 - 22);
-    ctx.lineTo(gx, PAD_Y + FH/2 + 22);
+    ctx.moveTo(gx, PAD_Y + FH/2 - 28);
+    ctx.lineTo(gx, PAD_Y + FH/2 + 28);
     ctx.stroke();
   });
 }
 
-function drawPlayerDot(x, y, fill, stroke, label = "", highlight = false, radius = 8) {
+function drawPlayerDot(x, y, fill, stroke, label = "", highlight = false, radius = 10.5) {
   if (highlight) {
     ctx.save();
     ctx.beginPath();
-    ctx.arc(x, y, radius + 5, 0, Math.PI * 2);
-    ctx.strokeStyle = "rgba(250,204,21,0.85)";
-    ctx.lineWidth = 2.2;
+    ctx.arc(x, y, radius + 6, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(250,204,21,0.92)";
+    ctx.lineWidth = 2.8;
     ctx.stroke();
     ctx.restore();
   }
@@ -1469,73 +1789,69 @@ function drawPlayerDot(x, y, fill, stroke, label = "", highlight = false, radius
   ctx.fillStyle = fill;
   ctx.fill();
   ctx.strokeStyle = stroke;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
   if (label) {
-    ctx.font = "800 10.5px sans-serif";
+    ctx.font = "900 13.5px sans-serif";
     const tw = ctx.measureText(label).width;
-    const bx = x - tw / 2 - 5;
-    const by = y - radius - 20;
-    ctx.fillStyle = "rgba(11,18,32,0.86)";
-    ctx.beginPath();
-    ctx.roundRect(bx, by, tw + 10, 15, 5);
+    const lx = clamp(x, PAD_X + tw/2 + 12, W - PAD_X - tw/2 - 12);
+    const by = Math.max(PAD_Y + 6, y - radius - 26);
+    ctx.fillStyle = "rgba(10,16,30,0.92)";
+    drawRoundRect(lx - tw/2 - 7, by, tw + 14, 20, 6);
     ctx.fill();
-    ctx.strokeStyle = highlight ? "#FACC15" : "rgba(148,163,184,0.4)";
-    ctx.lineWidth = 1;
+    ctx.strokeStyle = highlight ? "#FACC15" : "rgba(148,163,184,0.55)";
+    ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.fillStyle = "#F8FAFC";
+    ctx.fillStyle = "#FFFFFF";
     ctx.textAlign = "center";
-    ctx.fillText(label, x, by + 11);
+    ctx.fillText(label, lx, by + 14.5);
   }
 }
 
 function drawFootball(x, y, lift = 0, angle = 0) {
-  // Ground shadow
   if (lift > 1) {
     ctx.save();
-    ctx.fillStyle = "rgba(0,0,0,0.35)";
+    ctx.fillStyle = "rgba(0,0,0,0.38)";
     ctx.beginPath();
-    ctx.ellipse(x, y + 6, 7, 3.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(x, y + 8, 9, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
-  const sc = 1 + lift * 0.015;
+  const sc = 1 + lift * 0.014;
   ctx.save();
   ctx.translate(x, y - lift);
   ctx.rotate(angle);
   ctx.scale(sc, sc);
-  ctx.fillStyle = "#9A4A1C";
+  ctx.fillStyle = "#A04C1C";
   ctx.strokeStyle = "#FDE68A";
-  ctx.lineWidth = 1.3;
+  ctx.lineWidth = 1.6;
   ctx.beginPath();
-  ctx.ellipse(0, 0, 8, 4.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, 10.5, 6.2, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
-  // Laces
   ctx.strokeStyle = "#FFFFFF";
-  ctx.lineWidth = 1.2;
+  ctx.lineWidth = 1.5;
   ctx.beginPath();
-  ctx.moveTo(-3, 0); ctx.lineTo(3, 0);
-  ctx.moveTo(-1.5, -1.8); ctx.lineTo(-1.5, 1.8);
-  ctx.moveTo(1.5, -1.8); ctx.lineTo(1.5, 1.8);
+  ctx.moveTo(-4, 0); ctx.lineTo(4, 0);
+  ctx.moveTo(-2, -2.4); ctx.lineTo(-2, 2.4);
+  ctx.moveTo(2, -2.4); ctx.lineTo(2, 2.4);
   ctx.stroke();
   ctx.restore();
 }
 
 function drawCallout(x, y, text, bg = "#00E676", fg = "#052E16") {
   ctx.save();
-  ctx.font = "900 13px sans-serif";
+  ctx.font = "900 16px sans-serif";
   const tw = ctx.measureText(text).width;
-  const cx = clamp(x, PAD_X + tw/2 + 20, W - PAD_X - tw/2 - 20);
-  const cy = clamp(y, PAD_Y + 34, H - PAD_Y - 24);
+  const cx = clamp(x, PAD_X + tw/2 + 24, W - PAD_X - tw/2 - 24);
+  const cy = clamp(y, PAD_Y + 42, H - PAD_Y - 28);
   ctx.fillStyle = bg;
-  ctx.beginPath();
-  ctx.roundRect(cx - tw/2 - 10, cy - 13, tw + 20, 24, 999);
+  drawRoundRect(cx - tw/2 - 14, cy - 16, tw + 28, 30, 999);
   ctx.fill();
   ctx.fillStyle = fg;
   ctx.textAlign = "center";
-  ctx.fillText(text, cx, cy + 4);
+  ctx.fillText(text, cx, cy + 5);
   ctx.restore();
 }
 
@@ -1544,29 +1860,227 @@ function drawWeather() {
   ctx.save();
   wxParts.forEach(p => {
     if (SIM.wx_type === "rain") {
-      p.x += 2.2; p.y += p.spd * 2.1;
+      p.x += 2.4; p.y += p.spd * 2.2;
       if (p.y > H) { p.y = 0; p.x = Math.random() * W; }
       if (p.x > W) p.x = 0;
-      ctx.strokeStyle = "rgba(125,211,252,0.42)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 5, p.y + 11); ctx.stroke();
+      ctx.strokeStyle = "rgba(125,211,252,0.45)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 6, p.y + 13); ctx.stroke();
     } else if (SIM.wx_type === "snow") {
-      p.x += Math.sin(p.y * 0.03) * 0.9 + 0.6; p.y += p.spd * 0.55;
+      p.x += Math.sin(p.y * 0.03) * 1.0 + 0.6; p.y += p.spd * 0.6;
       if (p.y > H) { p.y = 0; p.x = Math.random() * W; }
-      ctx.fillStyle = "rgba(255,255,255,0.68)";
+      ctx.fillStyle = "rgba(255,255,255,0.72)";
       ctx.beginPath(); ctx.arc(p.x, p.y, p.sz, 0, Math.PI * 2); ctx.fill();
     } else if (SIM.wx_type === "wind") {
-      p.x += p.spd * 2.0;
+      p.x += p.spd * 2.2;
       if (p.x > W) { p.x = 0; p.y = Math.random() * H; }
-      ctx.strokeStyle = "rgba(203,213,225,0.18)";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 28, p.y); ctx.stroke();
+      ctx.strokeStyle = "rgba(203,213,225,0.20)";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + 32, p.y); ctx.stroke();
     }
   });
   ctx.restore();
 }
 
+// ---- COIN TOSS INTRO ANIMATION (PLAY #0) ----
+function drawCoinToss(pl, t) {
+  drawField(pl, t);
+  const cx = W / 2;
+  const cy = H / 2;
+
+  // Captains standing at midfield
+  drawPlayerDot(cx - 120, cy + 25, AWAY.color1, "#FFF", AWAY.abbr + " CAP", pl.toss_winner === AWAY.abbr && t > 0.65, 13);
+  drawPlayerDot(cx + 120, cy + 25, HOME.color1, "#FFF", HOME.abbr + " CAP", pl.toss_winner === HOME.abbr && t > 0.65, 13);
+
+  // Dark broadcast modal backdrop around coin
+  ctx.save();
+  ctx.fillStyle = "rgba(10,16,30,0.82)";
+  drawRoundRect(cx - 250, 48, 500, 128, 16);
+  ctx.fill();
+  ctx.strokeStyle = "#FACC15";
+  ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  ctx.fillStyle = "#FACC15";
+  ctx.font = "900 14px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("OFFICIAL PRE-GAME COIN TOSS • 1,000-SIM CONSENSUS", cx, 78);
+
+  if (t < 0.62) {
+    ctx.fillStyle = "#F8FAFC";
+    ctx.font = "900 24px sans-serif";
+    ctx.fillText(`${AWAY.name.toUpperCase()}  vs  ${HOME.name.toUpperCase()}`, cx, 114);
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = "700 14px sans-serif";
+    ctx.fillText("Coin is in the air...", cx, 146);
+  } else {
+    ctx.fillStyle = "#00E676";
+    ctx.font = "900 24px sans-serif";
+    ctx.fillText(`${pl.coin_face || "HEADS"}!  ${pl.toss_winner} WINS THE TOSS`, cx, 114);
+    ctx.fillStyle = "#E2E8F0";
+    ctx.font = "800 15px sans-serif";
+    const act = pl.toss_choice === "DEFER" ? `DEFERS — ${pl.first_rec} RECEIVES KICKOFF` : `ELECTS TO RECEIVE OPENING KICKOFF`;
+    ctx.fillText(act, cx, 148);
+  }
+  ctx.restore();
+
+  // Animated 3D Flipping Gold Coin
+  const flipT = clamp(t / 0.62, 0, 1);
+  const arcY = cy + 60 - Math.sin(flipT * Math.PI) * 145;
+  const spinX = t < 0.62 ? Math.max(0.12, Math.abs(Math.cos(flipT * Math.PI * 10))) : 1.0;
+  const coinR = 44 + (t < 0.62 ? Math.sin(flipT * Math.PI) * 14 : 0);
+
+  // Coin landing pulse
+  if (t >= 0.62) {
+    const pt = clamp((t - 0.62) / 0.30, 0, 1);
+    ctx.beginPath();
+    ctx.arc(cx, cy + 60, 44 + pt * 52, 0, Math.PI * 2);
+    ctx.strokeStyle = `rgba(250,204,21,${1 - pt})`;
+    ctx.lineWidth = 4;
+    ctx.stroke();
+  }
+
+  ctx.save();
+  ctx.translate(cx, arcY);
+  ctx.scale(spinX, 1);
+  const grad = ctx.createRadialGradient(-10, -10, 6, 0, 0, coinR);
+  grad.addColorStop(0, "#FEF08A");
+  grad.addColorStop(0.65, "#EAB308");
+  grad.addColorStop(1, "#A16207");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(0, 0, coinR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = "#FEF9C3";
+  ctx.lineWidth = 3.5;
+  ctx.stroke();
+  ctx.fillStyle = "#422006";
+  ctx.font = "900 18px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText(t < 0.62 ? (Math.floor(flipT * 10) % 2 === 0 ? "HEADS" : "TAILS") : (pl.coin_face || "HEADS"), 0, 6);
+  ctx.restore();
+}
+
+// ---- FINAL BOX SCORE OVERLAY ANIMATION (LAST PLAY) ----
+function drawFinalBoxOverlay(pl, t) {
+  drawField(pl, t);
+  const reveal = easeOut(clamp(t / 0.45, 0, 1));
+
+  // Dim turf behind broadcast recap card
+  ctx.save();
+  ctx.fillStyle = `rgba(7,12,24,${0.72 * reveal})`;
+  ctx.fillRect(0, 0, W, H);
+
+  const cardW = 860, cardH = 468;
+  const cx = (W - cardW) / 2;
+  const cy = (H - cardH) / 2 + (1 - reveal) * 32;
+  ctx.globalAlpha = reveal;
+
+  ctx.fillStyle = "#0F172A";
+  drawRoundRect(cx, cy, cardW, cardH, 18);
+  ctx.fill();
+  ctx.strokeStyle = "#00E676";
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+
+  // Header strip
+  ctx.fillStyle = "#111C2F";
+  drawRoundRect(cx + 2, cy + 2, cardW - 4, 48, 16);
+  ctx.fill();
+  ctx.fillStyle = "#00E676";
+  ctx.font = "900 16px sans-serif";
+  ctx.textAlign = "center";
+  ctx.fillText("🏆 FINAL BOX SCORE — COLTEN MODEL TRUE CONSENSUS SIM (1,000 RUNS)", W / 2, cy + 32);
+
+  // Scoreboard Row
+  const scY = cy + 98;
+  if (awayImg.complete && awayImg.naturalWidth) ctx.drawImage(awayImg, cx + 65, scY - 34, 62, 62);
+  if (homeImg.complete && homeImg.naturalWidth) ctx.drawImage(homeImg, cx + cardW - 127, scY - 34, 62, 62);
+
+  ctx.textAlign = "left";
+  ctx.fillStyle = "#F8FAFC"; ctx.font = "900 24px sans-serif";
+  ctx.fillText(AWAY.name.toUpperCase(), cx + 140, scY - 4);
+  ctx.fillStyle = "#94A3B8"; ctx.font = "700 13px sans-serif";
+  ctx.fillText(AWAY.abbr, cx + 140, scY + 18);
+
+  ctx.textAlign = "right";
+  ctx.fillStyle = "#F8FAFC"; ctx.font = "900 24px sans-serif";
+  ctx.fillText(HOME.name.toUpperCase(), cx + cardW - 140, scY - 4);
+  ctx.fillStyle = "#94A3B8"; ctx.font = "700 13px sans-serif";
+  ctx.fillText(HOME.abbr, cx + cardW - 140, scY + 18);
+
+  ctx.textAlign = "center";
+  ctx.fillStyle = pl.away_sc >= pl.home_sc ? "#00E676" : "#E2E8F0";
+  ctx.font = "900 46px sans-serif";
+  ctx.fillText(String(pl.away_sc), W / 2 - 58, scY + 12);
+  ctx.fillStyle = "#64748B"; ctx.font = "900 26px sans-serif";
+  ctx.fillText("–", W / 2, scY + 6);
+  ctx.fillStyle = pl.home_sc >= pl.away_sc ? "#00E676" : "#E2E8F0";
+  ctx.font = "900 46px sans-serif";
+  ctx.fillText(String(pl.home_sc), W / 2 + 58, scY + 12);
+
+  // Quarter-by-Quarter Linescore
+  const qY = cy + 150;
+  const cols = FSUM.has_ot ? ["TEAM", "Q1", "Q2", "Q3", "Q4", "OT", "FINAL"] : ["TEAM", "Q1", "Q2", "Q3", "Q4", "FINAL"];
+  const colW = 720 / cols.length;
+  const tblX = W / 2 - 360;
+  ctx.fillStyle = "#0B1220";
+  drawRoundRect(tblX, qY, 720, 84, 10);
+  ctx.fill();
+  ctx.strokeStyle = "#1E293B"; ctx.lineWidth = 1.4; ctx.stroke();
+
+  cols.forEach((cName, idx) => {
+    ctx.fillStyle = "#94A3B8"; ctx.font = "800 12px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(cName, tblX + colW * idx + colW / 2, qY + 21);
+  });
+  const aQ = [AWAY.abbr, ...(FSUM.away_q || [0,0,0,0]), pl.away_sc];
+  const hQ = [HOME.abbr, ...(FSUM.home_q || [0,0,0,0]), pl.home_sc];
+  aQ.forEach((v, idx) => {
+    ctx.fillStyle = idx === aQ.length - 1 ? "#38BDF8" : "#F8FAFC";
+    ctx.font = idx === 0 || idx === aQ.length - 1 ? "900 15px sans-serif" : "700 14px sans-serif";
+    ctx.fillText(String(v), tblX + colW * idx + colW / 2, qY + 47);
+  });
+  hQ.forEach((v, idx) => {
+    ctx.fillStyle = idx === hQ.length - 1 ? "#38BDF8" : "#F8FAFC";
+    ctx.font = idx === 0 || idx === hQ.length - 1 ? "900 15px sans-serif" : "700 14px sans-serif";
+    ctx.fillText(String(v), tblX + colW * idx + colW / 2, qY + 72);
+  });
+
+  // MVP Banner
+  const mvpY = cy + 250;
+  ctx.fillStyle = "rgba(250,204,21,0.14)";
+  drawRoundRect(tblX, mvpY, 720, 36, 999);
+  ctx.fill();
+  ctx.strokeStyle = "rgba(250,204,21,0.5)"; ctx.lineWidth = 1.4; ctx.stroke();
+  ctx.fillStyle = "#FACC15"; ctx.font = "900 15px sans-serif"; ctx.textAlign = "center";
+  ctx.fillText("⭐ SIM MVP:  " + (FSUM.mvp || "—"), W / 2, mvpY + 23);
+
+  // Two-Column Team Box Leaders
+  const lY = cy + 304;
+  const drawLeaderCard = (x0, tm, ldr) => {
+    ctx.fillStyle = "#0B1220";
+    drawRoundRect(x0, lY, 350, 140, 12);
+    ctx.fill();
+    ctx.strokeStyle = tm.color1; ctx.lineWidth = 2; ctx.stroke();
+    ctx.textAlign = "left";
+    ctx.fillStyle = tm.color2 || "#38BDF8"; ctx.font = "900 15px sans-serif";
+    ctx.fillText(`${tm.abbr} ${tm.name.toUpperCase()} LEADERS`, x0 + 16, lY + 28);
+    ctx.fillStyle = "#E2E8F0"; ctx.font = "700 14px sans-serif";
+    ctx.fillText("🏈 " + (ldr.pass || "—"), x0 + 16, lY + 60);
+    ctx.fillText("🏃 " + (ldr.rush || "—"), x0 + 16, lY + 90);
+    ctx.fillText("🎯 " + (ldr.rec  || "—"), x0 + 16, lY + 120);
+  };
+  drawLeaderCard(tblX, AWAY, FSUM.away_leaders || {});
+  drawLeaderCard(tblX + 370, HOME, FSUM.home_leaders || {});
+
+  ctx.restore();
+}
+
+// ---- MAIN PLAY ANIMATOR ----
 function drawPlay(pl, t) {
+  if (pl.type === "coin_toss") { drawCoinToss(pl, t); return; }
+  if (pl.type === "final_box") { drawFinalBoxOverlay(pl, t); return; }
+
   const dir = (pl.poss === AWAY.abbr) ? 1 : -1;
   const offTm = (pl.poss === AWAY.abbr) ? AWAY : HOME;
   const defTm = (pl.poss === AWAY.abbr) ? HOME : AWAY;
@@ -1576,251 +2090,205 @@ function drawPlay(pl, t) {
   const fdX = ydToX(pl.fd_abs);
   const midY = PAD_Y + FH / 2;
 
-  // Screen shake on sacks
   ctx.save();
   if (pl.type === "sack" && t > 0.45 && t < 0.72) {
-    const mag = (1 - (t - 0.45) / 0.27) * 5;
+    const mag = (1 - (t - 0.45) / 0.27) * 6;
     ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
   }
 
   drawField(pl, t);
 
-  // Scrimmage (blue) & 1st Down (gold) lines for scrimmage plays
   if (pl.type !== "kickoff") {
     ctx.strokeStyle = "#38BDF8";
-    ctx.lineWidth = 2.6;
+    ctx.lineWidth = 3.2;
     ctx.beginPath(); ctx.moveTo(sX, PAD_Y); ctx.lineTo(sX, PAD_Y + FH); ctx.stroke();
 
     if (pl.type !== "punt" && pl.type !== "fg_good" && pl.type !== "fg_miss") {
       ctx.strokeStyle = "#FACC15";
-      ctx.lineWidth = 2.8;
+      ctx.lineWidth = 3.4;
       ctx.beginPath(); ctx.moveTo(fdX, PAD_Y); ctx.lineTo(fdX, PAD_Y + FH); ctx.stroke();
     }
   }
 
-  // ---- KICKOFF / PUNT / FIELD GOAL ANIMATIONS ----
   if (pl.type === "kickoff" || pl.type === "punt") {
-    const kX = (pl.type === "kickoff") ? ydToX(pl.poss === AWAY.abbr ? 65 : 35) : sX - dir * 24;
+    const kX = (pl.type === "kickoff") ? ydToX(pl.poss === AWAY.abbr ? 65 : 35) : sX - dir * 28;
     const landX = (pl.type === "kickoff") ? ydToX(pl.poss === AWAY.abbr ? 6 : 94) : eX;
     const flightT = clamp(t / 0.58, 0, 1);
     const retT = clamp((t - 0.58) / 0.38, 0, 1);
 
-    // Dotted kick trajectory
-    ctx.save(); ctx.setLineDash([5, 5]); ctx.strokeStyle = "rgba(250,204,21,0.55)"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(kX, midY); ctx.quadraticCurveTo((kX + landX)/2, midY - 80, landX, midY); ctx.stroke();
+    ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(250,204,21,0.62)"; ctx.lineWidth = 2.6;
+    ctx.beginPath(); ctx.moveTo(kX, midY); ctx.quadraticCurveTo((kX + landX)/2, midY - 96, landX, midY); ctx.stroke();
     ctx.restore();
 
-    drawPlayerDot(kX, midY, defTm.color1, "#FFF", pl.p1, false, 7);
+    drawPlayerDot(kX, midY, defTm.color1, "#FFF", pl.p1, false, 9.5);
     const rx = (pl.type === "kickoff") ? lerp(landX, eX, easeOut(retT)) : eX;
-    drawPlayerDot(rx, midY, offTm.color1, "#FFF", pl.p2 || pl.poss, true, 8);
+    drawPlayerDot(rx, midY, offTm.color1, "#FFF", pl.p2 || pl.poss, true, 11);
 
     if (t < 0.58) {
       const bx = lerp(kX, landX, flightT);
-      const lift = Math.sin(flightT * Math.PI) * 58;
-      drawFootball(bx, midY, lift, flightT * 8);
+      drawFootball(bx, midY, Math.sin(flightT * Math.PI) * 68, flightT * 8);
     } else {
-      drawFootball(rx + dir * 6, midY);
-      if (t > 0.72) drawCallout(rx, midY - 34, pl.result, "#38BDF8", "#082F49");
+      drawFootball(rx + dir * 8, midY);
+      if (t > 0.72) drawCallout(rx, midY - 42, pl.result, "#38BDF8", "#082F49");
     }
   }
   else if (pl.type === "fg_good" || pl.type === "fg_miss") {
-    const kickX = sX - dir * 32;
+    const kickX = sX - dir * 36;
     const goalX = (dir === 1) ? ydToX(110) : ydToX(-10);
-    const endY = pl.type === "fg_good" ? midY : (midY + (pl.id % 2 === 0 ? -44 : 44));
+    const endY = pl.type === "fg_good" ? midY : (midY + (pl.id % 2 === 0 ? -54 : 54));
     const kt = clamp((t - 0.15) / 0.65, 0, 1);
-    drawPlayerDot(kickX - dir * 10, midY + 14, offTm.color1, "#FFF", pl.p1, true, 8);
-    // Blocking line
-    for (let i = -3; i <= 3; i++) drawPlayerDot(sX - dir * 6, midY + i * 16, offTm.color1, "#FFF", "", false, 6);
-    const bx = lerp(kickX, goalX, kt);
-    const by = lerp(midY, endY, kt);
-    drawFootball(bx, by, Math.sin(kt * Math.PI) * 65, kt * 10);
-    if (t > 0.78) {
-      drawCallout(goalX - dir * 60, midY - 34, pl.result, pl.type === "fg_good" ? "#00E676" : "#F87171", "#0B1220");
-    }
+    drawPlayerDot(kickX - dir * 12, midY + 18, offTm.color1, "#FFF", pl.p1, true, 10.5);
+    for (let i = -3; i <= 3; i++) drawPlayerDot(sX - dir * 8, midY + i * 20, offTm.color1, "#FFF", "", false, 7.8);
+    drawFootball(lerp(kickX, goalX, kt), lerp(midY, endY, kt), Math.sin(kt * Math.PI) * 76, kt * 10);
+    if (t > 0.78) drawCallout(goalX - dir * 75, midY - 40, pl.result, pl.type === "fg_good" ? "#00E676" : "#F87171", "#0B1220");
   }
   else {
-    // ---- STANDARD SCRIMMAGE FORMATION (OL/DL + SKILL PLAYERS) ----
-    const qbBaseX = sX - dir * 28;
+    const qbBaseX = sX - dir * 32;
     const dropT = clamp(t / 0.25, 0, 1);
-    const qbX = (pl.type === "run") ? (sX - dir * 24) : lerp(sX - dir * 18, qbBaseX - dir * 16, dropT);
+    const qbX = (pl.type === "run") ? (sX - dir * 28) : lerp(sX - dir * 22, qbBaseX - dir * 18, dropT);
     const qbY = midY;
 
-    // 5 Offensive Linemen & 4 Defensive Linemen battling at LOS
-    const trenchPush = Math.sin(t * 16) * 2.5;
+    const trenchPush = Math.sin(t * 16) * 3;
     for (let i = -2; i <= 2; i++) {
-      drawPlayerDot(sX - dir * (7 - trenchPush), midY + i * 17, offTm.color1, "#E2E8F0", "", false, 6.2);
+      drawPlayerDot(sX - dir * (9 - trenchPush), midY + i * 22, offTm.color1, "#E2E8F0", "", false, 8);
     }
     for (let i = -1.5; i <= 1.5; i += 1) {
       const blitz = (pl.type === "sack" && i === 1.5);
-      const dx = blitz ? lerp(sX + dir * 9, qbX, easeOut(clamp((t - 0.14) / 0.36, 0, 1))) : (sX + dir * (10 + trenchPush));
-      const dy = blitz ? lerp(midY + i * 24, qbY, easeOut(clamp((t - 0.14) / 0.36, 0, 1))) : (midY + i * 22);
-      drawPlayerDot(dx, dy, defTm.color1, "#E2E8F0", blitz ? pl.p2 : "", blitz, blitz ? 8 : 6.2);
+      const dx = blitz ? lerp(sX + dir * 11, qbX, easeOut(clamp((t - 0.14) / 0.36, 0, 1))) : (sX + dir * (12 + trenchPush));
+      const dy = blitz ? lerp(midY + i * 30, qbY, easeOut(clamp((t - 0.14) / 0.36, 0, 1))) : (midY + i * 28);
+      drawPlayerDot(dx, dy, defTm.color1, "#E2E8F0", blitz ? pl.p2 : "", blitz, blitz ? 11 : 8);
     }
 
-    // Background defenders (LBs + Safeties)
-    const lbX = clamp(sX + dir * 34, PAD_X + 20, W - PAD_X - 20);
-    const sfX = clamp(sX + dir * 92, PAD_X + 20, W - PAD_X - 20);
-    [-64, 64].forEach(oy => drawPlayerDot(lbX, midY + oy, defTm.color1, "#CBD5E1", "", false, 6));
-    [-95, 95].forEach(oy => drawPlayerDot(sfX, midY + oy, defTm.color1, "#CBD5E1", "", false, 6));
+    const lbX = clamp(sX + dir * 42, PAD_X + 24, W - PAD_X - 24);
+    const sfX = clamp(sX + dir * 108, PAD_X + 24, W - PAD_X - 24);
+    [-82, 82].forEach(oy => drawPlayerDot(lbX, midY + oy, defTm.color1, "#CBD5E1", "", false, 8));
+    [-122, 122].forEach(oy => drawPlayerDot(sfX, midY + oy, defTm.color1, "#CBD5E1", "", false, 8));
 
-    // ---- PASS / INCOMPLETE / INTERCEPTION ----
     if (pl.type === "pass" || pl.type === "inc" || pl.type === "int") {
       const laneSign = (pl.id % 2 === 0) ? -1 : 1;
-      const startY = midY + laneSign * (pl.route === "screen" ? 55 : 108);
+      const startY = midY + laneSign * (pl.route === "screen" ? 68 : 138);
       const airDist = Math.max(4, pl.air_yds || Math.abs(pl.yards) || 10);
       const catchAbs = clamp(pl.s_abs + dir * airDist, 1, 99);
       const catchX = ydToX(catchAbs);
-      const catchY = midY + laneSign * (pl.route === "slant" || pl.route === "post" ? 28 : 88);
+      const catchY = midY + laneSign * (pl.route === "slant" || pl.route === "post" ? 36 : 110);
 
-      // Decoy receiver on opposite side
       const decT = clamp(t / 0.75, 0, 1);
-      drawPlayerDot(lerp(sX - dir * 5, clamp(sX + dir * 70, PAD_X+30, W-PAD_X-30), decT), midY - laneSign * 110, offTm.color1, "#FFF", "", false, 6.5);
+      drawPlayerDot(lerp(sX - dir * 6, clamp(sX + dir * 82, PAD_X+30, W-PAD_X-30), decT), midY - laneSign * 138, offTm.color1, "#FFF", "", false, 8.5);
 
-      // Primary receiver route & YAC path
       const routeT = clamp(t / 0.58, 0, 1);
       const yacT = clamp((t - 0.58) / 0.34, 0, 1);
       let wrX = lerp(sX - dir * 6, catchX, easeOut(routeT));
       let wrY = lerp(startY, catchY, easeOut(routeT));
       if (pl.type === "pass" && t > 0.58) {
         wrX = lerp(catchX, eX, easeOut(yacT));
-        wrY = lerp(catchY, midY + laneSign * 42, easeOut(yacT));
+        wrY = lerp(catchY, midY + laneSign * 52, easeOut(yacT));
       }
 
-      // Dashed route trail
-      ctx.save();
-      ctx.setLineDash([5, 4]);
-      ctx.strokeStyle = "rgba(56,189,248,0.65)";
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(sX - dir * 6, startY);
-      ctx.lineTo(catchX, catchY);
-      if (pl.type === "pass") ctx.lineTo(eX, midY + laneSign * 42);
-      ctx.stroke();
-      ctx.restore();
+      ctx.save(); ctx.setLineDash([6, 5]); ctx.strokeStyle = "rgba(56,189,248,0.75)"; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(sX - dir * 6, startY); ctx.lineTo(catchX, catchY);
+      if (pl.type === "pass") ctx.lineTo(eX, midY + laneSign * 52);
+      ctx.stroke(); ctx.restore();
 
-      // Covering DB
-      let dbX = wrX + dir * 16;
-      let dbY = wrY - laneSign * 12;
+      let dbX = wrX + dir * 20, dbY = wrY - laneSign * 16;
       if (pl.type === "int") {
         if (t <= 0.58) {
-          dbX = lerp(catchX + dir * 32, catchX, easeOut(routeT));
-          dbY = lerp(catchY - laneSign * 22, catchY, easeOut(routeT));
+          dbX = lerp(catchX + dir * 38, catchX, easeOut(routeT));
+          dbY = lerp(catchY - laneSign * 26, catchY, easeOut(routeT));
         } else {
           dbX = lerp(catchX, eX, easeOut(yacT));
           dbY = lerp(catchY, midY, easeOut(yacT));
-          // INT return line
-          ctx.save(); ctx.strokeStyle = "#F87171"; ctx.lineWidth = 3;
-          ctx.beginPath(); ctx.moveTo(catchX, catchY); ctx.lineTo(dbX, dbY); ctx.stroke();
-          ctx.restore();
+          ctx.save(); ctx.strokeStyle = "#F87171"; ctx.lineWidth = 3.8;
+          ctx.beginPath(); ctx.moveTo(catchX, catchY); ctx.lineTo(dbX, dbY); ctx.stroke(); ctx.restore();
         }
       }
 
-      drawPlayerDot(qbX, qbY, offTm.color1, "#FFF", pl.p1, t < 0.40, 8.5);
-      drawPlayerDot(wrX, wrY, offTm.color1, "#FFF", pl.p2, pl.type === "pass" && t >= 0.55, 8.5);
-      drawPlayerDot(dbX, dbY, defTm.color1, "#FFF", pl.type === "int" ? pl.p2 : "", pl.type === "int" && t >= 0.55, 7.5);
+      drawPlayerDot(qbX, qbY, offTm.color1, "#FFF", pl.p1, t < 0.40, 11.5);
+      drawPlayerDot(wrX, wrY, offTm.color1, "#FFF", pl.p2, pl.type === "pass" && t >= 0.55, 11.5);
+      drawPlayerDot(dbX, dbY, defTm.color1, "#FFF", pl.type === "int" ? pl.p2 : "", pl.type === "int" && t >= 0.55, 10);
 
-      // Football flight
       if (t < 0.14) {
-        drawFootball(lerp(sX - dir * 6, qbX, t / 0.14), midY);
+        drawFootball(lerp(sX - dir * 8, qbX, t / 0.14), midY);
       } else if (t < 0.34) {
-        drawFootball(qbX + dir * 6, qbY);
+        drawFootball(qbX + dir * 8, qbY);
       } else if (t < 0.58) {
         const ft = (t - 0.34) / 0.24;
-        const bx = lerp(qbX, catchX, ft);
-        const by = lerp(qbY, catchY, ft);
-        const lift = Math.sin(ft * Math.PI) * Math.min(48, 16 + airDist * 1.1);
-        // Pass flight glow line
-        ctx.save(); ctx.strokeStyle = "rgba(250,204,21,0.5)"; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(qbX, qbY); ctx.lineTo(bx, by - lift * 0.4); ctx.stroke();
-        ctx.restore();
+        const bx = lerp(qbX, catchX, ft), by = lerp(qbY, catchY, ft);
+        const lift = Math.sin(ft * Math.PI) * Math.min(58, 20 + airDist * 1.2);
+        ctx.save(); ctx.strokeStyle = "rgba(250,204,21,0.6)"; ctx.lineWidth = 2.6;
+        ctx.beginPath(); ctx.moveTo(qbX, qbY); ctx.lineTo(bx, by - lift * 0.4); ctx.stroke(); ctx.restore();
         drawFootball(bx, by, lift, Math.atan2(catchY - qbY, catchX - qbX));
       } else {
         if (pl.type === "pass") {
-          drawFootball(wrX + dir * 7, wrY);
-          // Catch burst ring
+          drawFootball(wrX + dir * 9, wrY);
           if (t < 0.72) {
             const rt = (t - 0.58) / 0.14;
-            ctx.beginPath(); ctx.arc(catchX, catchY, 10 + rt * 22, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(0,230,118,${1 - rt})`; ctx.lineWidth = 3; ctx.stroke();
+            ctx.beginPath(); ctx.arc(catchX, catchY, 12 + rt * 28, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(0,230,118,${1 - rt})`; ctx.lineWidth = 3.5; ctx.stroke();
           }
-          if (t > 0.78) drawCallout(wrX, wrY - 32, pl.result, pl.td ? "#00E676" : "#38BDF8", "#052E16");
+          if (t > 0.76) drawCallout(wrX, wrY - 40, pl.result, pl.td ? "#00E676" : "#38BDF8", "#052E16");
         } else if (pl.type === "inc") {
-          drawFootball(catchX + dir * 10, catchY + 12);
-          drawCallout(catchX, catchY - 28, "INCOMPLETE", "#64748B", "#F8FAFC");
+          drawFootball(catchX + dir * 12, catchY + 14);
+          drawCallout(catchX, catchY - 36, "INCOMPLETE", "#64748B", "#F8FAFC");
         } else if (pl.type === "int") {
-          drawFootball(dbX - dir * 7, dbY);
+          drawFootball(dbX - dir * 9, dbY);
           if (t < 0.76) {
             const rt = (t - 0.58) / 0.18;
-            ctx.beginPath(); ctx.arc(catchX, catchY, 12 + rt * 32, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(248,113,113,${1 - rt})`; ctx.lineWidth = 4; ctx.stroke();
+            ctx.beginPath(); ctx.arc(catchX, catchY, 14 + rt * 38, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(248,113,113,${1 - rt})`; ctx.lineWidth = 4.5; ctx.stroke();
           }
-          drawCallout(dbX, dbY - 32, "🚨 INTERCEPTED!", "#F87171", "#FFFFFF");
+          drawCallout(dbX, dbY - 40, "🚨 INTERCEPTED!", "#F87171", "#FFFFFF");
         }
       }
     }
-    // ---- RUN / SCRAMBLE / FUMBLE ----
     else if (pl.type === "run" || pl.type === "fumble") {
-      const laneOff = pl.route === "left" ? -68 : (pl.route === "right" ? 68 : (pl.route === "scramble" ? -42 : 12));
-      const rbStartX = pl.route === "scramble" ? qbX : (sX - dir * 42);
-      const rbStartY = pl.route === "scramble" ? midY : (midY + 18);
+      const laneOff = pl.route === "left" ? -86 : (pl.route === "right" ? 86 : (pl.route === "scramble" ? -52 : 16));
+      const rbStartX = pl.route === "scramble" ? qbX : (sX - dir * 48);
+      const rbStartY = pl.route === "scramble" ? midY : (midY + 22);
       const runT = clamp((t - 0.18) / 0.68, 0, 1);
       const rx = lerp(rbStartX, eX, easeOut(runT));
       const ry = lerp(rbStartY, midY + laneOff * Math.sin(runT * Math.PI * 0.75), easeOut(runT));
 
-      // Animated rush trail
-      ctx.save();
-      ctx.strokeStyle = pl.type === "fumble" ? "#F59E0B" : "#00E676";
-      ctx.lineWidth = 3.2;
-      ctx.beginPath();
-      ctx.moveTo(rbStartX, rbStartY);
-      ctx.quadraticCurveTo((rbStartX + rx)/2, midY + laneOff, rx, ry);
-      ctx.stroke();
-      ctx.restore();
+      ctx.save(); ctx.strokeStyle = pl.type === "fumble" ? "#F59E0B" : "#00E676"; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(rbStartX, rbStartY);
+      ctx.quadraticCurveTo((rbStartX + rx)/2, midY + laneOff, rx, ry); ctx.stroke(); ctx.restore();
 
-      if (pl.route !== "scramble") {
-        drawPlayerDot(qbX, qbY, offTm.color1, "#FFF", pl.p1, t < 0.22, 7.5);
-      }
-      drawPlayerDot(rx, ry, offTm.color1, "#FFF", pl.p2, true, 8.8);
-      drawFootball(rx + dir * 7, ry);
-
-      if (t > 0.78) {
-        drawCallout(rx, ry - 32, pl.result, pl.td ? "#00E676" : (pl.type === "fumble" ? "#F87171" : "#38BDF8"), "#052E16");
-      }
+      if (pl.route !== "scramble") drawPlayerDot(qbX, qbY, offTm.color1, "#FFF", pl.p1, t < 0.22, 10);
+      drawPlayerDot(rx, ry, offTm.color1, "#FFF", pl.p2, true, 12);
+      drawFootball(rx + dir * 9, ry);
+      if (t > 0.76) drawCallout(rx, ry - 40, pl.result, pl.td ? "#00E676" : (pl.type === "fumble" ? "#F87171" : "#38BDF8"), "#052E16");
     }
-    // ---- SACK ----
     else if (pl.type === "sack") {
       const skX = t < 0.50 ? qbX : lerp(qbX, eX, easeOut(clamp((t - 0.50) / 0.30, 0, 1)));
-      drawPlayerDot(skX, qbY, offTm.color1, "#FFF", pl.p1, true, 8.8);
-      drawFootball(skX + dir * 5, qbY);
+      drawPlayerDot(skX, qbY, offTm.color1, "#FFF", pl.p1, true, 11.5);
+      drawFootball(skX + dir * 7, qbY);
       if (t >= 0.48) {
         const rt = clamp((t - 0.48) / 0.28, 0, 1);
-        ctx.beginPath(); ctx.arc(skX, qbY, 10 + rt * 34, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(248,113,113,${1 - rt})`; ctx.lineWidth = 4; ctx.stroke();
-        drawCallout(skX, qbY - 34, "💥 " + pl.result, "#F87171", "#FFFFFF");
+        ctx.beginPath(); ctx.arc(skX, qbY, 14 + rt * 40, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(248,113,113,${1 - rt})`; ctx.lineWidth = 4.5; ctx.stroke();
+        drawCallout(skX, qbY - 42, "💥 " + pl.result, "#F87171", "#FFFFFF");
       }
     }
   }
 
-  // ---- TOUCHDOWN CELEBRATION FIREWORKS ----
   if (pl.td && t > 0.70) {
     const ct = (t - 0.70) / 0.30;
     const ezCenter = (pl.poss === AWAY.abbr) ? ydToX(105) : ydToX(-5);
-    for (let i = 0; i < 24; i++) {
-      const ang = (i / 24) * Math.PI * 2 + ct * 2;
-      const rad = 18 + ct * 88 * (0.5 + (i % 3) * 0.25);
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2 + ct * 2;
+      const rad = 22 + ct * 105 * (0.5 + (i % 3) * 0.25);
       ctx.fillStyle = i % 2 === 0 ? "#00E676" : (i % 3 === 0 ? "#FACC15" : "#FFFFFF");
       ctx.globalAlpha = Math.max(0, 1 - ct * 0.85);
       ctx.beginPath();
-      ctx.arc(ezCenter + Math.cos(ang) * rad * 0.5, midY + Math.sin(ang) * rad, 3.2, 0, Math.PI * 2);
+      ctx.arc(ezCenter + Math.cos(ang) * rad * 0.5, midY + Math.sin(ang) * rad, 4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // Bold broadcast TD overlay banner
-    ctx.fillStyle = "rgba(11,18,32,0.88)";
-    ctx.beginPath(); ctx.roundRect(W/2 - 145, PAD_Y + 14, 290, 42, 12); ctx.fill();
-    ctx.strokeStyle = "#00E676"; ctx.lineWidth = 2.2; ctx.stroke();
-    ctx.fillStyle = "#00E676"; ctx.font = "900 18px sans-serif"; ctx.textAlign = "center";
-    ctx.fillText(`🎉 TOUCHDOWN ${offTm.name.toUpperCase()}!`, W/2, PAD_Y + 41);
+    ctx.fillStyle = "rgba(11,18,32,0.90)";
+    drawRoundRect(W/2 - 175, PAD_Y + 18, 350, 48, 12);
+    ctx.fill();
+    ctx.strokeStyle = "#00E676"; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.fillStyle = "#00E676"; ctx.font = "900 22px sans-serif"; ctx.textAlign = "center";
+    ctx.fillText(`🎉 TOUCHDOWN ${offTm.name.toUpperCase()}!`, W/2, PAD_Y + 49);
   }
 
   drawWeather();
@@ -1832,8 +2300,9 @@ function tick(now) {
   lastTs = now;
 
   if (PLAYS.length) {
+    const curPl = PLAYS[curIdx];
     if (isPlaying) {
-      const dur = (PLAYS[curIdx].td || PLAYS[curIdx].to) ? 2.45 : 1.75;
+      const dur = curPl.type === "coin_toss" ? 3.2 : (curPl.type === "final_box" ? 2.5 : ((curPl.td || curPl.to) ? 2.45 : 1.75));
       playT += (dt * speedMult) / dur;
       if (playT >= 1.0) {
         if (curIdx < PLAYS.length - 1) {
@@ -1847,14 +2316,13 @@ function tick(now) {
           syncUI(curIdx);
         }
       }
-    } else if (playT < 0.92) {
-      // Smoothly finish the currently scrubbed play's animation even when paused
-      playT = Math.min(0.95, playT + dt * 0.85);
+    } else if (playT < 0.96) {
+      playT = Math.min(0.98, playT + dt * 0.95);
     }
 
     ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
     ctx.clearRect(0, 0, W, H);
-    drawPlay(PLAYS[curIdx], clamp(playT, 0, 1));
+    drawPlay(curPl, clamp(playT, 0, 1));
   }
   requestAnimationFrame(tick);
 }
@@ -1870,7 +2338,7 @@ if (PLAYS.length) {
 """
 
 
-def _render_html_box(html_str: str, height: int = 860):
+def _render_html_box(html_str: str, height: int = 960):
     if hasattr(st, "iframe"):
         st.iframe(html_str, height=height)
     else:
@@ -1878,7 +2346,7 @@ def _render_html_box(html_str: str, height: int = 860):
 
 
 # ==============================================================================
-# 5. MAIN STREAMLIT VIEW: 🎮 COLTEN MODEL GAME SIMULATOR
+# 6. MAIN STREAMLIT VIEW: 🎮 ONE-AND-DONE TRUE CONSENSUS GAME SIM
 # ==============================================================================
 def render_game_sim_view(
     bundle: dict,
@@ -1887,39 +2355,32 @@ def render_game_sim_view(
     hidden_players: dict,
     custom_lines: dict,
     on_back_to_games,
+    on_load_slip=None,
 ):
-    st.markdown("### 🎮 Colten Model Game Sim Studio")
+    st.markdown("### 🎮 Colten Model True Game Sim")
     st.caption(
-        "Watch any Week matchup play out snap-by-snap on an animated field powered by **500 Colten Model simulations** "
-        "(SOS EPA, live weather, trenches, active starter swaps, and your DK/FD line sliders)."
+        "**One-and-done consensus simulation** locked from **1,000 Colten Model runs** "
+        "(coin toss → every snap → animated final box score) plus a sim-built conservative alt-line parlay."
     )
 
     if not games_list:
         st.warning("No games available for this week.")
         return
 
-    # Ensure sim session state defaults
-    if "sim_matchup" not in st.session_state or st.session_state.sim_matchup not in [g["matchup"] for g in games_list]:
-        st.session_state.sim_matchup = games_list[0]["matchup"]
-    if "sim_roll_idx" not in st.session_state:
-        st.session_state.sim_roll_idx = 0
-    if "sim_script_filter" not in st.session_state:
-        st.session_state.sim_script_filter = "🎲 Any Outcome"
-
-    # Game Selector + Quick Back Button
-    c_sel, c_back = st.columns([3.0, 1.2])
     matchups = [g["matchup"] for g in games_list]
+    if "sim_matchup" not in st.session_state or st.session_state.sim_matchup not in matchups:
+        st.session_state.sim_matchup = matchups[0]
+
+    c_sel, c_back = st.columns([3.0, 1.2])
     with c_sel:
         picked_m = st.selectbox(
-            "Select Game to Simulate",
+            "Select Game",
             options=matchups,
             index=matchups.index(st.session_state.sim_matchup),
             key="sim_game_select",
             label_visibility="collapsed",
         )
-        if picked_m != st.session_state.sim_matchup:
-            st.session_state.sim_matchup = picked_m
-            st.session_state.sim_roll_idx = 0
+        st.session_state.sim_matchup = picked_m
     with c_back:
         st.button("◀ Games", key="sim_back_btn", use_container_width=True, on_click=on_back_to_games)
 
@@ -1936,56 +2397,21 @@ def render_game_sim_view(
     home_unit, home_props = _extract_team_unit(ctx["home"], game_legs, team_rosters, hidden_ids, custom_lines or {})
     all_props = away_props + home_props
 
-    # Run 500-Sim Monte Carlo Suite (cached)
-    suite = run_monte_carlo_suite(
+    # Deterministic 1,000-Sim Suite -> One True Consensus Game Sim
+    stable_seed = 2026 + sum(ord(ch) * (i + 1) for i, ch in enumerate(game_obj["matchup"])) % 9000
+    suite = run_consensus_sim_suite(
         json.dumps(ctx, sort_keys=True),
         json.dumps(away_unit, sort_keys=True),
         json.dumps(home_unit, sort_keys=True),
         json.dumps(all_props, sort_keys=True),
-        n_sims=500,
-        base_seed=2026 + abs(hash(game_obj["matchup"])) % 9000,
+        n_sims=1000,
+        base_seed=stable_seed,
     )
 
-    # Filter & Re-Roll Sim Bar
-    filter_opts = [
-        "🎲 Any Outcome",
-        f"✈️ {ctx['away']} Wins",
-        f"🏟️ {ctx['home']} Wins",
-        f"🔥 Over {ctx['vegas_total']:.1f}",
-        f"🧊 Under {ctx['vegas_total']:.1f}",
-    ]
-    fc1, fc2 = st.columns([2.8, 1.4])
-    with fc1:
-        sel_filt = st.selectbox(
-            "Filter Sim Script",
-            options=filter_opts,
-            index=filter_opts.index(st.session_state.sim_script_filter) if st.session_state.sim_script_filter in filter_opts else 0,
-            key="sim_filter_box",
-            label_visibility="collapsed",
-        )
-        if sel_filt != st.session_state.sim_script_filter:
-            st.session_state.sim_script_filter = sel_filt
-            st.session_state.sim_roll_idx = 0
-    with fc2:
-        if st.button("🎲 Next Sim", key="sim_reroll_btn", type="primary", use_container_width=True):
-            st.session_state.sim_roll_idx = (st.session_state.sim_roll_idx + 1) % 25
-
-    fkey = (
-        "away" if sel_filt.startswith("✈️") else
-        "home" if sel_filt.startswith("🏟️") else
-        "over" if sel_filt.startswith("🔥") else
-        "under" if sel_filt.startswith("🧊") else
-        "any"
-    )
-    cand_seeds = suite["seeds_by_filter"].get(fkey) or suite["seeds_by_filter"]["any"] or [2026]
-    chosen_seed = cand_seeds[st.session_state.sim_roll_idx % len(cand_seeds)]
-    sim_num = (st.session_state.sim_roll_idx % len(cand_seeds)) + 1
-
-    # Generate full play-by-play for the featured simulation
-    featured = _simulate_single_game(ctx, away_unit, home_unit, seed=chosen_seed, record_plays=True)
+    true_sim = suite["true_sim"]
     player_meta = {
         pid: {"team": v["team"], "name": v["name"], "abbr": v["abbr"], "pos": v["pos"]}
-        for pid, v in featured["stats"].items()
+        for pid, v in true_sim["stats"].items()
     }
 
     payload = {
@@ -1993,18 +2419,19 @@ def render_game_sim_view(
         "home": home_info,
         "wx_type": ctx["wx_type"],
         "wx_label": ctx["wx_label"],
-        "sim_label": f"Sim #{sim_num} of {suite['n_sims']}",
-        "plays": featured["plays"],
+        "sim_label": f"True Consensus Sim ({suite['n_sims']:,} Runs)",
+        "plays": true_sim["plays"],
         "player_meta": player_meta,
+        "final_summary": suite["final_summary"],
     }
     safe_json = json.dumps(payload).replace("</", "<\\/")
     rendered_html = _SIM_HTML_TEMPLATE.replace("__SIM_DATA__", safe_json)
 
-    # Render Interactive Animated Field + Scrubber + Live Box Score
-    _render_html_box(rendered_html, height=840)
+    # Render Larger Interactive Digital Field + Coin Toss + Final Box Score
+    _render_html_box(rendered_html, height=960)
 
-    # 500-Sim Aggregate Summary Cards
-    st.markdown(f"#### 📊 {suite['n_sims']}-Sim Monte Carlo Consensus ({ctx['matchup']})")
+    # 1,000-Sim Consensus Metrics
+    st.markdown(f"#### 📊 {suite['n_sims']:,}-Sim Consensus ({ctx['matchup']})")
     m1, m2, m3, m4 = st.columns(4)
     m1.metric(f"{ctx['away']} Win %", f"{suite['away_win_pct']:.1f}%", f"Avg {suite['avg_away']:.1f} pts")
     m2.metric(f"{ctx['home']} Win %", f"{suite['home_win_pct']:.1f}%", f"Avg {suite['avg_home']:.1f} pts")
@@ -2012,9 +2439,119 @@ def render_game_sim_view(
     m3.metric(f"Cover ({sp_lbl})", f"{suite['home_cover_pct']:.1f}%", "Home ATS")
     m4.metric(f"Over {ctx['vegas_total']:.1f}", f"{suite['over_pct']:.1f}%", f"Under {100.0 - suite['over_pct']:.1f}%")
 
-    # Prop Hit Rates Across All 500 Sims
+    st.divider()
+
+    # ---- CONSERVATIVE SIM-ONLY ALT-LINE PARLAY BUILDER (3 TO 16 LEGS) ----
+    st.markdown(f"#### 🛡️ Conservative Sim Parlay Builder ({ctx['matchup']})")
+    st.caption(
+        "Built **100% from this simulation**: scales each standout sim stat down to a safer sportsbook alt line "
+        "(e.g., 68 sim rec yds → **40+ Rec Yds**) and stays SGP-legal (no Carries, Completions, Pass Att, or INTs)."
+    )
+
+    pool = suite.get("parlay_pool") or []
+    if len(pool) < 3:
+        st.info("Not enough active player projections to build a 3+ leg sim parlay for this matchup.")
+    else:
+        max_legs = min(16, len(pool))
+        def_legs = min(5, max_legs)
+        n_legs = st.slider(
+            "Number of Conservative Sim Legs (3 to 16)",
+            min_value=3,
+            max_value=max_legs,
+            value=def_legs,
+            step=1,
+            key=f"sim_cons_legs_{ctx['matchup']}",
+        )
+
+        chosen_legs = pool[:n_legs]
+        joint_p = float(suite["joint_hit_by_n"].get(n_legs, 0.01))
+        # Use joint correlated hit rate from 1,000 sims (with tiny floor for extreme 14-16 leg builds)
+        eff_p = max(0.005, joint_p)
+        fair_parlay_odds = _fmt_american(_prob_to_american(eff_p))
+
+        st.markdown(
+            f"""
+            <div class="sb-card" style="padding:13px 15px; border:1px solid #00E676; background:linear-gradient(135deg, #064E3B 0%, #0F172A 100%); margin-bottom:10px;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+                    <div>
+                        <div style="font-size:1.02rem; font-weight:900; color:#F8FAFC;">🛡️ {n_legs}-Leg Conservative Sim SGP</div>
+                        <div style="font-size:0.78rem; color:#CBD5E1;">True correlated hit rate across all {suite['n_sims']:,} sims (FanDuel / DK SGP-legal)</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="font-size:1.25rem; font-weight:900; color:#00E676;">{joint_p*100:.1f}% Hit Rate</div>
+                        <div style="font-size:0.76rem; color:#FACC15; font-weight:800;">Fair SGP Odds: {fair_parlay_odds}</div>
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        for idx, lg in enumerate(chosen_legs, start=1):
+            hr_pct = lg["sim_hit_rate"] * 100.0
+            badge_c = "#00E676" if hr_pct >= 75.0 else ("#38BDF8" if hr_pct >= 62.0 else "#FACC15")
+            sim_note = (
+                f"True Sim: {lg['true_sim_val']:+d} margin" if lg["stat_key"] == "spread"
+                else (f"True Sim: {lg['true_sim_val']} total pts" if lg["stat_key"] == "total"
+                else f"True Sim: {lg['true_sim_val']} {lg['market'].replace(' (Alt)', '')}")
+            )
+            st.markdown(
+                f"""
+                <div class="sb-card" style="padding:9px 12px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                    <div>
+                        <div style="font-weight:800; color:#F8FAFC; font-size:0.88rem;">
+                            {idx}. {html.escape(lg['label'])}
+                            <span style="color:#94A3B8; font-weight:700; font-size:0.76rem;">({lg['team']})</span>
+                        </div>
+                        <div style="font-size:0.76rem; color:#94A3B8;">
+                            {html.escape(sim_note)} &nbsp;•&nbsp; Fair Leg Odds: <b style="color:#E2E8F0;">{_fmt_american(lg['fair_odds'])}</b>
+                        </div>
+                    </div>
+                    <span style="background:rgba(15,23,42,0.9); border:1px solid {badge_c}; color:{badge_c}; border-radius:999px; padding:3px 9px; font-size:0.74rem; font-weight:900; white-space:nowrap;">
+                        {hr_pct:.1f}% Sims
+                    </span>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+        if on_load_slip is not None:
+            slip_ready = []
+            for lg in chosen_legs:
+                slip_ready.append({
+                    "id": lg["id"],
+                    "conflict_key": lg["conflict_key"],
+                    "label": lg["label"],
+                    "market": lg["market"],
+                    "game": ctx["matchup"],
+                    "team": lg["team"],
+                    "type_group": "game" if lg["is_game"] else "prop",
+                    "model_prob": float(lg["sim_hit_rate"]),
+                    "odds": int(lg["fair_odds"]),
+                    "ev": 0.03,
+                    "player_ids": [] if lg["is_game"] else [lg["pid"]],
+                    "prop_meta": None if lg["is_game"] else {
+                        "player": lg["player"],
+                        "pid": lg["pid"],
+                        "team": lg["team"],
+                        "pos": lg["pos"],
+                        "prop_label": lg["market"],
+                        "proj": float(lg["true_sim_val"]),
+                        "est_line": float(lg["alt_line"]),
+                    },
+                })
+            st.button(
+                f"🎫 Load {n_legs}-Leg Sim Parlay into Bet Slip (Sweat Ready)",
+                key=f"sim_load_slip_{ctx['matchup']}_{n_legs}",
+                type="primary",
+                use_container_width=True,
+                on_click=on_load_slip,
+                args=(slip_ready,),
+            )
+
+    # Full 1,000-Sim Standard Prop Hit Rates (Collapsed to keep mobile view clean)
     if suite["prop_summary"]:
-        with st.expander(f"🎯 Player Prop Hit Rates Across {suite['n_sims']} Sims ({len(suite['prop_summary'])} props)", expanded=True):
+        with st.expander(f"🎯 Full 1,000-Sim Standard Prop Hit Rates ({len(suite['prop_summary'])} props)", expanded=False):
             st.caption("Uses your active DK/FD line sliders if adjusted. Sorted by strongest Over/Under lean.")
             for pr in suite["prop_summary"][:16]:
                 lean_over = pr["over_pct"] >= 50.0
@@ -2032,11 +2569,9 @@ def render_game_sim_view(
                                 {html.escape(pr['market'])} • Line: <b style="color:#E2E8F0;">{pr['line']}</b> • Sim Avg: <b style="color:#FACC15;">{pr['sim_avg']}</b>
                             </div>
                         </div>
-                        <div style="text-align:right; flex-shrink:0;">
-                            <span style="background:rgba(15,23,42,0.9); border:1px solid {badge_c}; color:{badge_c}; border-radius:999px; padding:3px 9px; font-size:0.75rem; font-weight:900;">
-                                {side_txt} {best_pct:.1f}%
-                            </span>
-                        </div>
+                        <span style="background:rgba(15,23,42,0.9); border:1px solid {badge_c}; color:{badge_c}; border-radius:999px; padding:3px 9px; font-size:0.75rem; font-weight:900;">
+                            {side_txt} {best_pct:.1f}%
+                        </span>
                     </div>
                     """,
                     unsafe_allow_html=True,
