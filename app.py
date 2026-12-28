@@ -50,6 +50,8 @@ from colten_guide import (
 )
 from colten_sim import render_game_sim_view
 
+from colten_sweat import render_sweat_tracker_view
+
 # =========================================================
 # 1. PAGE CONFIG & SPORTSBOOK THEME
 # =========================================================
@@ -166,6 +168,10 @@ def open_sim_page(matchup: str | None = None):
         st.session_state.sim_matchup = matchup
         st.session_state.sim_roll_idx = 0
     st.session_state.active_nav = "🎮 Sim"
+    
+def open_sweat_page():
+    st.session_state.show_welcome = False
+    st.session_state.active_nav = "🔥 Sweat"
 
 def on_line_slider_change(ckey: str, wkey: str):
     new_val = float(st.session_state[wkey])
@@ -452,22 +458,31 @@ def force_refresh_weather():
     st.cache_data.clear()
     st.cache_resource.clear()
 
-tb1, tb2, tb3 = st.columns(3)
+tb1, tb2, tb3, tb4 = st.columns(4)
 with tb1:
     st.button("🏠 Tour", key="top_tour_btn", use_container_width=True, on_click=open_welcome_tour)
 with tb2:
     is_sim = (st.session_state.active_nav == "🎮 Sim")
     st.button(
-        "◀ Games" if is_sim else "🎮 Game Sim",
+        "◀ Games" if is_sim else "🎮 Sim",
         key="top_sim_btn",
         type="primary" if is_sim else "secondary",
         use_container_width=True,
         on_click=enter_main_app if is_sim else open_sim_page,
     )
 with tb3:
+    is_sweat = (st.session_state.active_nav == "🔥 Sweat")
+    st.button(
+        "◀ Games" if is_sweat else "🔥 Sweat",
+        key="top_sweat_btn",
+        type="primary" if is_sweat else "secondary",
+        use_container_width=True,
+        on_click=enter_main_app if is_sweat else open_sweat_page,
+    )
+with tb4:
     is_guide = (st.session_state.active_nav == "📖 Guide")
     st.button(
-        "◀ Games" if is_guide else "📖 Dictionary",
+        "◀ Games" if is_guide else "📖 Guide",
         key="top_guide_btn",
         type="primary" if is_guide else "secondary",
         use_container_width=True,
@@ -546,6 +561,15 @@ elif active_view == "🎮 Sim":
         team_meta,
         st.session_state.hidden_players,
         st.session_state.custom_lines,
+        enter_main_app,
+        load_parlay_to_slip,
+    )
+
+elif active_view == "🔥 Sweat":
+    render_sweat_tracker_view(
+        st.session_state.selected_week,
+        st.session_state.slip,
+        team_meta,
         enter_main_app,
     )
 
