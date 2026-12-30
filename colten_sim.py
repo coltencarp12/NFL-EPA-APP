@@ -1,3 +1,4 @@
+import hashlib
 import html
 import json
 import math
@@ -157,6 +158,7 @@ def _extract_game_context(game_obj: dict) -> dict:
         "wind_mph": wind_mph,
         "wx_type": wx_type,
         "wx_label": str(game_obj.get("weather_badge") or game_obj.get("weather_str") or dd.get("weather_note") or "Clear / Indoor"),
+        "quant_sim": game_obj.get("quant_sim") or {"enabled": False, "cfg_sig": "base"},
     }
 
 
@@ -404,6 +406,34 @@ def _fmt_spot(abs_yd: int, away: str, home: str) -> str:
         return "50"
     return f"{away} {y}" if y < 50 else f"{home} {100 - y}"
 
+def _quant_offense_profile(ctx: dict, side: str, base_eff: float) -> dict:
+    """Builds separate pass/rush efficiency multipliers and a PROE-driven pass rate from quant_sim."""
+    opp = "home" if side == "away" else "away"
+    q = ctx.get("quant_sim") or {}
+    if not q.get("enabled", False):
+        return {
+            "base_pass_rate": 0.565 + (0.035 if base_eff > 1.05 else -0.02),
+            "pass_eff": base_eff,
+            "rush_eff": base_eff,
+        }
+
+    # Matches colten_quant.py convention: positive pass_def/rush_def = stronger defense
+    pass_edge = _safe_float(q.get(f"{side}_pass_off"), 0.0) - _safe_float(q.get(f"{opp}_pass_def"), 0.0)
+    rush_edge = _safe_float(q.get(f"{side}_rush_off"), 0.0) - _safe_float(q.get(f"{opp}_rush_def"), 0.0)
+    proe = float(np.clip(_safe_float(q.get(f"{side}_proe"), 0.0), -0.08, 0.08))
+    pass_w = float(np.clip(_safe_float(q.get("pass_weight"), 0.72), 0.50, 0.95))
+
+    matchup_lean = float(np.clip(0.18 * (pass_edge - rush_edge), -0.045, 0.045))
+    base_pass_rate = float(np.clip(0.565 + proe + matchup_lean, 0.44, 0.70))
+
+    pass_factor = float(np.clip(1.0 + 0.48 * pass_edge * (pass_w / 0.72), 0.82, 1.22))
+    rush_factor = float(np.clip(1.0 + 0.48 * rush_edge * ((1.0 - pass_w) / 0.28), 0.82, 1.22))
+
+    return {
+        "base_pass_rate": base_pass_rate,
+        "pass_eff": float(np.clip(base_eff * pass_factor, 0.65, 1.48)),
+        "rush_eff": float(np.clip(base_eff * rush_factor, 0.65, 1.48)),
+    }
 
 def _simulate_single_game(
     ctx: dict,
@@ -421,6 +451,10 @@ def _simulate_single_game(
     eff = {
         away: float(np.clip(ctx["proj_away"] / 22.0, 0.68, 1.42)),
         home: float(np.clip(ctx["proj_home"] / 22.0, 0.68, 1.42)),
+    }
+    prof_by_tm = {
+        away: _quant_offense_profile(ctx, "away", eff[away]),
+        home: _quant_offense_profile(ctx, "home", eff[home]),
     }
     wx_pass_pen = 0.045 if ctx["wx_type"] in ("rain", "snow") else (0.025 if ctx["wx_type"] == "wind" else 0.0)
     wx_yd_mult = 0.92 if ctx["wx_type"] in ("rain", "snow") else (0.96 if ctx["wx_type"] == "wind" else 1.0)
@@ -567,7 +601,9 @@ def _simulate_single_game(
         u = units[poss]
         qb = u["qb"]
         qb_st = get_st(poss, qb)
-        o_eff = eff[poss]
+        prof = prof_by_tm[poss]
+        p_eff = prof["pass_eff"]
+        r_eff = prof["rush_eff"]
         score_diff = scores[poss] - scores[opp_of[poss]]
         hurry_up = (qtr in (2, 4, 5) and sec_left <= 150 and score_diff <= 3)
 
@@ -622,7 +658,7 @@ def _simulate_single_game(
                     continue
 
         # ---- PLAY CALLING ----
-        base_pass_rate = 0.565 + (0.035 if o_eff > 1.05 else -0.02) - wx_pass_pen
+        base_pass_rate = prof["base_pass_rate"] - wx_pass_pen
         if down == 3 and togo >= 4:
             base_pass_rate += 0.24
         elif down == 2 and togo >= 8:
@@ -643,7 +679,7 @@ def _simulate_single_game(
         runoff = rng.randint(13, 21) if hurry_up else rng.randint(29, 40)
 
         if is_pass:
-            sack_p = float(np.clip(0.068 / math.sqrt(o_eff), 0.038, 0.105))
+            sack_p = float(np.clip(0.068 / math.sqrt(p_eff), 0.038, 0.105))
             if rng.random() < sack_p:
                 loss = rng.randint(4, 10)
                 new_own = max(1, own_yd - loss)
@@ -667,7 +703,7 @@ def _simulate_single_game(
                 else rng.choice(["slant", "post", "out", "curl", "corner", "go"])
             )
 
-            int_p = float(np.clip((qb["ints"] / max(24.0, qb["att"])) * (1.05 / o_eff), 0.010, 0.042))
+            int_p = float(np.clip((qb["ints"] / max(24.0, qb["att"])) * (1.05 / p_eff), 0.010, 0.042))
             if rng.random() < int_p:
                 qb_st["ints"] += 1
                 air = min(max_gain, rng.randint(6, 26))
@@ -683,19 +719,19 @@ def _simulate_single_game(
 
             # Position-aware completion rate (RB checkdowns slightly higher catch %, shorter air yards)
             pos_comp_adj = 0.06 if tgt["pos"] == "RB" else (0.02 if tgt["pos"] == "TE" else -0.01)
-            base_comp = float(np.clip((qb["comp"] / max(18.0, qb["att"])) * (0.94 + 0.08 * o_eff) + pos_comp_adj - wx_pass_pen, 0.48, 0.80))
+            base_comp = float(np.clip((qb["comp"] / max(18.0, qb["att"])) * (0.94 + 0.08 * p_eff) + pos_comp_adj - wx_pass_pen, 0.48, 0.80))
             if own_yd >= 90:
                 base_comp -= 0.09
             if rng.random() < base_comp:
                 # Position-calibrated yards per catch (prevents RBs from getting WR deep-ball averages)
-                tgt_ypc = float(tgt.get("ypc", 8.0 if tgt["pos"] == "RB" else 11.8)) * (0.93 + 0.07 * o_eff) * wx_yd_mult
+                tgt_ypc = float(tgt.get("ypc", 8.0 if tgt["pos"] == "RB" else 11.8)) * (0.93 + 0.07 * p_eff) * wx_yd_mult
                 if tgt["pos"] == "RB":
                     raw_yds = rng.expovariate(1.0 / max(3.8, tgt_ypc - 1.2)) + rng.uniform(-1.0, 2.0)
-                    if rng.random() < 0.025 * o_eff:
+                    if rng.random() < 0.025 * p_eff:
                         raw_yds += rng.uniform(8.0, 20.0)
                 else:
                     raw_yds = rng.expovariate(1.0 / max(5.5, tgt_ypc - 1.5)) + rng.uniform(-1.0, 3.0)
-                    if rng.random() < 0.06 * o_eff:
+                    if rng.random() < 0.06 * p_eff:
                         raw_yds += rng.uniform(12.0, 30.0)
                 gain = int(max(1, min(max_gain, round(raw_yds))))
                 air = (
@@ -755,9 +791,9 @@ def _simulate_single_game(
                 continue
 
             base_ypc = (runner["rush_yds"] / max(3.0, runner["carries"])) if runner["carries"] >= 2 else 4.3
-            base_ypc = float(np.clip(base_ypc, 3.2, 6.2)) * (0.93 + 0.07 * o_eff)
+            base_ypc = float(np.clip(base_ypc, 3.2, 6.2)) * (0.93 + 0.07 * r_eff)
             raw_r = rng.expovariate(1.0 / max(2.8, base_ypc)) + rng.uniform(-1.5, 1.2)
-            if rng.random() < 0.05 * o_eff:
+            if rng.random() < 0.05 * r_eff:
                 raw_r += rng.uniform(10.0, 26.0)
             gain = int(max(-3, min(max_gain, round(raw_r))))
             r_st["rush_yds"] += gain
@@ -2537,6 +2573,12 @@ def render_game_sim_view(
     home_info = _team_info(ctx["home"], team_meta)
 
     # ---- STANDALONE BROADCAST SIM STUDIO HEADER (ZERO KEYBOARD POPUP) ----
+    q_sim = ctx.get("quant_sim") or {}
+    q_badge = (
+        f"🧠 QUANT RIDGE + PROE ACTIVE • Model Proj: {ctx['away']} {ctx['proj_away']:.1f} – {ctx['home']} {ctx['proj_home']:.1f}"
+        if q_sim.get("enabled")
+        else f"⚙️ BASE MODEL (QUANT OFF) • Model Proj: {ctx['away']} {ctx['proj_away']:.1f} – {ctx['home']} {ctx['proj_home']:.1f}"
+    )
     sp_txt = f"{ctx['home']} {ctx['vegas_spread']:+.1f}" if ctx["vegas_spread"] != 0 else "PK"
     st.markdown(
         f"""
@@ -2550,6 +2592,9 @@ def render_game_sim_view(
         ">
             <div style="text-align:center; font-size:0.72rem; font-weight:900; letter-spacing:0.08em; color:#00E676; text-transform:uppercase;">
                 🎮 COLTEN SIM STUDIO • 1,000-RUN TRUE CONSENSUS ENGINE
+            </div>
+            <div style="text-align:center; font-size:0.70rem; font-weight:800; color:#38BDF8; margin-top:2px;">
+                {html.escape(q_badge)}
             </div>
             <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:8px;">
                 <div style="display:flex; align-items:center; gap:10px;">
@@ -2623,7 +2668,14 @@ def render_game_sim_view(
     home_unit, home_props = _extract_team_unit(ctx["home"], game_legs, team_rosters, hidden_ids, custom_lines or {})
     all_props = away_props + home_props
 
-    stable_seed = 2026 + sum(ord(ch) * (i + 1) for i, ch in enumerate(game_obj["matchup"])) % 9000
+    seed_key = (
+        f"{game_obj['matchup']}|"
+        f"{round(ctx['proj_away'], 1)}|"
+        f"{round(ctx['proj_home'], 1)}|"
+        f"{q_sim.get('enabled', False)}|"
+        f"{q_sim.get('cfg_sig', 'base')}"
+    )
+    stable_seed = 2026 + (int(hashlib.md5(seed_key.encode("utf-8")).hexdigest()[:8], 16) % 90000)
     suite = run_consensus_sim_suite(
         json.dumps(ctx, sort_keys=True),
         json.dumps(away_unit, sort_keys=True),
@@ -2644,7 +2696,11 @@ def render_game_sim_view(
         "home": home_info,
         "wx_type": ctx["wx_type"],
         "wx_label": ctx["wx_label"],
-        "sim_label": f"True Consensus Sim ({suite['n_sims']:,} Runs)",
+        "sim_label": (
+            f"Quant Ridge+PROE Sim ({suite['n_sims']:,} Runs)"
+            if q_sim.get("enabled")
+            else f"Base Consensus Sim ({suite['n_sims']:,} Runs)"
+        ),
         "plays": true_sim["plays"],
         "player_meta": player_meta,
         "final_summary": suite["final_summary"],
