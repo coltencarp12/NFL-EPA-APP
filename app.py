@@ -52,6 +52,9 @@ from colten_sim import render_game_sim_view
 
 from colten_sweat import render_sweat_tracker_view
 
+from colten_quant import DEFAULT_QUANT_CFG, enhance_bundle_with_quant
+from colten_quant_ui import render_quant_pro_panel
+
 # =========================================================
 # 1. PAGE CONFIG & SPORTSBOOK THEME
 # =========================================================
@@ -81,7 +84,7 @@ for k, default_val in [
     ("player_swaps", {}),
     ("excluded_legs", {}),
     ("fd_sgp_rules", True),
-
+    ("quant_cfg", dict(DEFAULT_QUANT_CFG)),
 ]:
     if k not in st.session_state:
         st.session_state[k] = default_val
@@ -402,6 +405,14 @@ with st.spinner("Running The Colten Model (SOS EPA + Weather + NGS + Rosters)...
         )
     )
     bundle = compute_week_bundle(SEASON, st.session_state.selected_week, weights_tuple, swaps_tuple)
+    bundle = enhance_bundle_with_quant(
+        bundle,
+        SEASON,
+        st.session_state.selected_week,
+        st.session_state.hidden_players,
+        st.session_state.custom_lines,
+        st.session_state.quant_cfg,
+    )
 
 team_meta = bundle["team_meta"]
 games_list = bundle["games_list"]
@@ -1238,6 +1249,14 @@ elif active_view == "🎫 Bet Slip":
 # =========================================================
 elif active_view == "🧪 Lab":
     render_view_tip("🧪 Lab")
+    
+    render_quant_pro_panel(
+        bundle,
+        SEASON,
+        st.session_state.selected_week,
+        st.session_state.slip,
+    )
+    st.divider()
 
     st.markdown("### 🧪 The Colten Lab")
     st.caption("Grade The Colten Model against real 2026 closing Vegas lines (zero lookahead bias) and test custom model weights safely.")
