@@ -9,6 +9,12 @@ from colten_engine import (
     prob_to_american,
 )
 
+
+def _clean_html(raw: str) -> str:
+    """Strips blank lines and leading indentation so Streamlit never renders HTML as a code block."""
+    return "\n".join(line.strip() for line in str(raw).splitlines() if line.strip())
+
+
 # =========================================================
 # 1. SPORTSBOOK CSS, FONTS & STICKY BOTTOM NAV STYLING
 # =========================================================
@@ -235,12 +241,12 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
 }
 
-/* Props.cash-Style Last-5 Visual Hit-Rate Bars */
+/* Pixel-Exact Last-5 Visual Hit-Rate Bars */
 .l5-box {
     background: #0D141D;
     border: 1px solid #1E2C3B;
     border-radius: 10px;
-    padding: 7px 10px 5px 10px;
+    padding: 7px 10px 6px 10px;
     margin-top: 8px;
 }
 .l5-head {
@@ -249,60 +255,68 @@ header[data-testid="stHeader"], #MainMenu, footer, [data-testid="stToolbar"], [d
     align-items: center;
     font-size: 0.70rem;
     color: #94A3B8;
-    margin-bottom: 5px;
+    margin-bottom: 4px;
 }
 .l5-chart {
     position: relative;
-    height: 52px;
+    height: 56px;
+    margin-top: 16px;
     display: flex;
     align-items: flex-end;
     justify-content: space-between;
     gap: 6px;
-    padding-top: 12px;
+    border-bottom: 1px solid #1E293B;
+    overflow: visible;
 }
 .l5-dash-line {
     position: absolute;
     left: 0;
     right: 0;
+    height: 0;
     border-top: 1.5px dashed #FACC15;
     pointer-events: none;
-    z-index: 2;
+    z-index: 3;
 }
 .l5-col {
     flex: 1;
-    height: 100%;
+    height: 56px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: flex-end;
     position: relative;
     z-index: 1;
+    overflow: visible;
 }
 .l5-val {
     font-family: 'Barlow Condensed', sans-serif;
-    font-size: 0.72rem;
-    font-weight: 700;
+    font-size: 0.74rem;
+    font-weight: 800;
     color: #E2E8F0;
     line-height: 1;
-    margin-bottom: 2px;
+    margin-bottom: 3px;
+    flex-shrink: 0;
+    text-shadow: 0 1px 3px rgba(0,0,0,0.85);
 }
 .l5-bar-hit {
     width: 72%;
     max-width: 34px;
+    flex-shrink: 0;
     background: linear-gradient(180deg, #00E676 0%, #059669 100%);
-    border-radius: 4px 4px 2px 2px;
+    border-radius: 4px 4px 0 0;
 }
 .l5-bar-miss {
     width: 72%;
     max-width: 34px;
+    flex-shrink: 0;
     background: linear-gradient(180deg, #F87171 0%, #B91C1C 100%);
-    border-radius: 4px 4px 2px 2px;
+    border-radius: 4px 4px 0 0;
 }
 .l5-opps {
     display: flex;
     justify-content: space-between;
     gap: 6px;
-    margin-top: 3px;
+    margin-top: 4px;
 }
 .l5-opp {
     flex: 1;
@@ -372,7 +386,7 @@ div.stButton > button[kind="primary"] {
     box-shadow: 0 0 15px rgba(0, 230, 118, 0.50) !important;
 }
 
-/* Sticky Bottom Navigation Bar (Native st.bottom + Fallback) */
+/* Sticky Bottom Navigation Bar (6 Tabs: Games, Sim, Props, Parlays, Slip, Lab) */
 [data-testid="stBottom"] {
     background: rgba(11, 17, 23, 0.96) !important;
     backdrop-filter: blur(12px) !important;
@@ -384,25 +398,25 @@ div.stButton > button[kind="primary"] {
 [data-testid="stBottom"] > div {
     max-width: 920px !important;
     margin: 0 auto !important;
-    padding: 0 8px !important;
+    padding: 0 6px !important;
 }
 [data-testid="stBottom"] [data-testid="stHorizontalBlock"],
 div[data-testid="stVerticalBlock"]:has(.colten-bottom-fallback) [data-testid="stHorizontalBlock"] {
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
-    gap: 5px !important;
+    gap: 4px !important;
 }
 [data-testid="stBottom"] [data-testid="stColumn"],
 div[data-testid="stVerticalBlock"]:has(.colten-bottom-fallback) [data-testid="stColumn"] {
     min-width: 0 !important;
     flex: 1 1 0 !important;
-    width: 20% !important;
+    width: 16.66% !important;
 }
 [data-testid="stBottom"] div.stButton > button,
 div[data-testid="stVerticalBlock"]:has(.colten-bottom-fallback) div.stButton > button {
-    padding: 0.38rem 0.15rem !important;
-    font-size: 0.72rem !important;
+    padding: 0.34rem 0.10rem !important;
+    font-size: 0.68rem !important;
     border-radius: 10px !important;
     min-height: 44px !important;
 }
@@ -414,7 +428,7 @@ div[data-testid="stVerticalBlock"]:has(> div .colten-bottom-fallback) {
     background: rgba(11, 17, 23, 0.96) !important;
     backdrop-filter: blur(12px) !important;
     border-top: 1px solid #233447 !important;
-    padding: 6px 8px 10px 8px !important;
+    padding: 6px 6px 10px 6px !important;
     z-index: 999 !important;
 }
 
@@ -482,7 +496,7 @@ div[data-testid="stVerticalBlock"]:has(> div .colten-bottom-fallback) {
 
 
 # =========================================================
-# 2. GRAPHIC HTML HELPERS (LOGOS, JERSEYS, LAST-5 BARS)
+# 2. GRAPHIC HTML HELPERS (LOGOS, JERSEYS, PIXEL-EXACT LAST-5 BARS)
 # =========================================================
 def team_logo_html(team: str, team_meta: dict, cls: str = "team-logo-md") -> str:
     url = team_meta.get(team, {}).get("logo", "")
@@ -530,30 +544,41 @@ def player_visual_html(headshot_url: str, jersey_num: str, team: str, team_meta:
 
 
 def last5_chart_html(values: list, labels: list, line: float, is_td: bool = False) -> str:
-    """Props.cash-style 5-bar mini hit-rate chart with dashed sportsbook threshold line."""
+    """Pixel-exact 5-bar hit-rate chart where bars and the dashed line share the same 56px scale."""
     if not values:
         return ""
-    n = len(values)
-    thresh = 0.5 if is_td else float(line)
-    hits = sum((v >= 1 if is_td else v > thresh) for v in values)
+    clean_vals = [max(0.0, float(v)) for v in values]
+    n = len(clean_vals)
+    thresh = 0.5 if is_td else max(0.0, float(line))
+    hits = sum((v >= 1.0 if is_td else v > thresh) for v in clean_vals)
     hit_color = "#00E676" if hits / n >= 0.6 else ("#FACC15" if hits / n >= 0.4 else "#F87171")
 
-    max_val = max(max(values), thresh * 1.25, 1.0)
-    line_bottom_pct = max(10, min(88, int(round((thresh / max_val) * 100))))
+    plot_h = 56.0
+    max_val = max(max(clean_vals), thresh, 1.0) * 1.10
+    line_px = int(round((thresh / max_val) * plot_h))
+    line_px = max(4, min(int(plot_h) - 4, line_px))
 
     cols_html = ""
     opps_html = ""
-    for i, val in enumerate(values):
-        is_hit = (val >= 1) if is_td else (val > thresh)
+    for i, val in enumerate(clean_vals):
+        is_hit = (val >= 1.0) if is_td else (val > thresh)
         bar_cls = "l5-bar-hit" if is_hit else "l5-bar-miss"
-        h_pct = max(8, min(95, int(round((val / max_val) * 86)))) if val > 0 else 6
-        val_txt = f"{int(val)}" if (is_td or float(val).is_integer()) else f"{val:.1f}"
+
+        bar_px = int(round((val / max_val) * plot_h)) if val > 0 else 2
+        # Guarantee visual honesty: every green hit bar visually clears the dashed line; every red miss stays under it
+        if is_hit and bar_px <= line_px:
+            bar_px = min(int(plot_h), line_px + 2)
+        elif (not is_hit) and val < thresh and bar_px >= line_px:
+            bar_px = max(2, line_px - 2)
+        bar_px = max(2, min(int(plot_h), bar_px))
+
+        val_txt = f"{int(round(val))}" if (is_td or abs(val - round(val)) < 1e-6) else f"{val:.1f}"
         opp_txt = html.escape(str(labels[i])[:4]) if i < len(labels) and labels[i] else f"G{i+1}"
 
         cols_html += (
             f'<div class="l5-col">'
             f'<div class="l5-val">{val_txt}</div>'
-            f'<div class="{bar_cls}" style="height:{h_pct}%;"></div>'
+            f'<div class="{bar_cls}" style="height:{bar_px}px;"></div>'
             f'</div>'
         )
         opps_html += f'<div class="l5-opp">{opp_txt}</div>'
@@ -568,7 +593,7 @@ def last5_chart_html(values: list, labels: list, line: float, is_td: bool = Fals
         f'<b style="color:{hit_color};">{hit_lbl}</b>'
         f'</div>'
         f'<div class="l5-chart">'
-        f'<div class="l5-dash-line" style="bottom:{line_bottom_pct}%;"></div>'
+        f'<div class="l5-dash-line" style="bottom:{line_px}px;"></div>'
         f'{cols_html}'
         f'</div>'
         f'<div class="l5-opps">{opps_html}</div>'
@@ -577,21 +602,22 @@ def last5_chart_html(values: list, labels: list, line: float, is_td: bool = Fals
 
 
 # =========================================================
-# 3. STICKY BOTTOM NAVIGATION BAR
+# 3. STICKY BOTTOM NAVIGATION BAR (6 TABS INCLUDING DEDICATED SIM)
 # =========================================================
 def render_sticky_bottom_nav(active_nav: str, slip_count: int, on_nav_click):
-    """Thumb-friendly 5-tab bottom navigation pinned to the viewport bottom."""
+    """Thumb-friendly 6-tab bottom navigation pinned to the viewport bottom."""
     slip_lbl = f"🎫\nSlip ({slip_count})" if slip_count > 0 else "🎫\nSlip"
     tabs = [
-        ("🏈 Games",   "🏈\nGames"),
-        ("🎯 Props",   "🎯\nProps"),
-        ("⚡ Parlays", "⚡\nParlays"),
+        ("🏈 Games",    "🏈\nGames"),
+        ("🎮 Sim",      "🎮\nSim"),
+        ("🎯 Props",    "🎯\nProps"),
+        ("⚡ Parlays",  "⚡\nParlays"),
         ("🎫 Bet Slip", slip_lbl),
-        ("🧪 Lab",     "🧪\nLab"),
+        ("🧪 Lab",      "🧪\nLab"),
     ]
 
     def draw_bar():
-        cols = st.columns(5)
+        cols = st.columns(6)
         for col, (nav_id, label) in zip(cols, tabs):
             is_active = (active_nav == nav_id)
             with col:
@@ -630,6 +656,10 @@ def render_game_card_html(g: dict, team_meta: dict) -> str:
     m_pct = (g["model_home_win_p"] if fav_is_home else g["model_away_win_p"]) * 100
     v_pct = (g["vegas_home_win_p"] if fav_is_home else g["vegas_away_win_p"]) * 100
 
+    away_pts = float(g.get("proj_away", g.get("away_pts", 21.0)))
+    home_pts = float(g.get("proj_home", g.get("home_pts", 21.0)))
+    disp_total = away_pts + home_pts
+
     away_logo = team_logo_html(g["away"], team_meta, "team-logo-md")
     home_logo = team_logo_html(g["home"], team_meta, "team-logo-md")
     accent_color = team_meta.get(fav_name, {}).get("color", "#00E676")
@@ -637,32 +667,34 @@ def render_game_card_html(g: dict, team_meta: dict) -> str:
     wx_cls = "wx-pill-alert" if wx["is_bad"] else "wx-pill"
     factor_html = "".join(f'<span class="factor-tag">{html.escape(f)}</span>' for f in g["factors"])
 
-    return (
-        f'<div class="sb-card" style="border-top: 3px solid {html.escape(accent_color)};">'
-        f'  <div class="sb-matchup-row">'
-        f'      <div class="sb-teams-inline">'
-        f'          {away_logo} <span>{g["away"]}</span>'
-        f'          <span style="color:#64748B; font-size:0.90rem;">@</span>'
-        f'          {home_logo} <span>{g["home"]}</span>'
-        f'      </div>'
-        f'      {badge}'
-        f'  </div>'
-        f'  <div class="sb-score">'
-        f'      Colten Score: <span class="sb-score-num">{g["away"]} {g["away_pts"]:.1f} – {g["home"]} {g["home_pts"]:.1f}</span>'
-        f'      &nbsp;•&nbsp; Total: <span class="sb-score-num">{g["proj_total"]:.1f}</span>'
-        f'  </div>'
-        f'  <div class="{wx_cls}">{wx["icon"]} {html.escape(wx["label"])}</div>'
-        f'  <div class="factor-strip">{factor_html}</div>'
-        f'  <div class="prob-wrap">'
-        f'      <div class="prob-labels"><span>🟢 Colten Win Chance ({fav_name})</span><b style="color:#00E676;">{m_pct:.0f}%</b></div>'
-        f'      <div class="prob-track"><div class="prob-fill-model" style="width:{m_pct:.0f}%;"></div></div>'
-        f'  </div>'
-        f'  <div class="prob-wrap">'
-        f'      <div class="prob-labels"><span>🔵 Vegas Implied Chance ({fav_name})</span><b style="color:#38BDF8;">{v_pct:.0f}%</b></div>'
-        f'      <div class="prob-track"><div class="prob-fill-vegas" style="width:{v_pct:.0f}%;"></div></div>'
-        f'  </div>'
-        f'  <div style="font-size:0.78rem; color:#94A3B8; margin-top:6px;">💡 {html.escape(g["reason"])}</div>'
-        f'</div>'
+    return _clean_html(
+        f"""
+        <div class="sb-card" style="border-top: 3px solid {html.escape(accent_color)};">
+            <div class="sb-matchup-row">
+                <div class="sb-teams-inline">
+                    {away_logo} <span>{g["away"]}</span>
+                    <span style="color:#64748B; font-size:0.90rem;">@</span>
+                    {home_logo} <span>{g["home"]}</span>
+                </div>
+                {badge}
+            </div>
+            <div class="sb-score">
+                Projected Score: <span class="sb-score-num">{g["away"]} {away_pts:.1f} – {g["home"]} {home_pts:.1f}</span>
+                &nbsp;•&nbsp; Total: <span class="sb-score-num">{disp_total:.1f}</span>
+            </div>
+            <div class="{wx_cls}">{wx["icon"]} {html.escape(wx["label"])}</div>
+            <div class="factor-strip">{factor_html}</div>
+            <div class="prob-wrap">
+                <div class="prob-labels"><span>🟢 4th &amp; Edge Win Chance ({fav_name})</span><b style="color:#00E676;">{m_pct:.0f}%</b></div>
+                <div class="prob-track"><div class="prob-fill-model" style="width:{m_pct:.0f}%;"></div></div>
+            </div>
+            <div class="prob-wrap">
+                <div class="prob-labels"><span>🔵 Vegas Implied Chance ({fav_name})</span><b style="color:#38BDF8;">{v_pct:.0f}%</b></div>
+                <div class="prob-track"><div class="prob-fill-vegas" style="width:{v_pct:.0f}%;"></div></div>
+            </div>
+            <div style="font-size:0.78rem; color:#94A3B8; margin-top:6px;">💡 {html.escape(g["reason"])}</div>
+        </div>
+        """
     )
 
 
@@ -699,21 +731,25 @@ def render_game_logo_picker(games_list: list[dict], team_meta: dict, state_key: 
     hlogo = team_logo_html(cur_g["home"], team_meta, "team-logo-md")
     wx = cur_g["wx"]
     wx_cls = "wx-pill-alert" if wx["is_bad"] else "wx-pill"
+    away_pts = float(cur_g.get("proj_away", cur_g.get("away_pts", 21.0)))
+    home_pts = float(cur_g.get("proj_home", cur_g.get("home_pts", 21.0)))
 
     st.markdown(
-        f"""
-        <div class="sb-card" style="padding:10px 13px; border-left:4px solid #00E676;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
-                <div class="sb-teams-inline">
-                    {alogo} <span>{cur_g['away']}</span>
-                    <span style="color:#64748B; font-size:0.85rem;">@</span>
-                    {hlogo} <span>{cur_g['home']}</span>
+        _clean_html(
+            f"""
+            <div class="sb-card" style="padding:10px 13px; border-left:4px solid #00E676;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+                    <div class="sb-teams-inline">
+                        {alogo} <span>{cur_g['away']}</span>
+                        <span style="color:#64748B; font-size:0.85rem;">@</span>
+                        {hlogo} <span>{cur_g['home']}</span>
+                    </div>
+                    <span style="font-size:0.78rem; color:#94A3B8;">Projected: <b style="color:#F8FAFC;">{away_pts:.1f} – {home_pts:.1f}</b></span>
                 </div>
-                <span style="font-size:0.78rem; color:#94A3B8;">Colten: <b style="color:#F8FAFC;">{cur_g['away_pts']:.1f} – {cur_g['home_pts']:.1f}</b></span>
+                <div class="{wx_cls}">{wx['icon']} {html.escape(wx['label'])}</div>
             </div>
-            <div class="{wx_cls}">{wx['icon']} {html.escape(wx['label'])}</div>
-        </div>
-        """,
+            """
+        ),
         unsafe_allow_html=True,
     )
 
@@ -752,12 +788,14 @@ def render_team_logo_picker(games_list: list[dict], team_meta: dict, state_key: 
     tlogo = team_logo_html(cur_t, team_meta, "team-logo-md")
     nick = team_meta.get(cur_t, {}).get("nick", cur_t)
     st.markdown(
-        f"""
-        <div class="sb-card" style="padding:10px 13px; border-left:4px solid #38BDF8;">
-            <div class="sb-teams-inline">{tlogo} <span>{html.escape(nick)} ({cur_t}) — Team Players Only</span></div>
-            <div style="font-size:0.76rem; color:#94A3B8; margin-top:4px;">{html.escape(opp_txt)}</div>
-        </div>
-        """,
+        _clean_html(
+            f"""
+            <div class="sb-card" style="padding:10px 13px; border-left:4px solid #38BDF8;">
+                <div class="sb-teams-inline">{tlogo} <span>{html.escape(nick)} ({cur_t}) — Team Players Only</span></div>
+                <div style="font-size:0.76rem; color:#94A3B8; margin-top:4px;">{html.escape(opp_txt)}</div>
+            </div>
+            """
+        ),
         unsafe_allow_html=True,
     )
 
@@ -780,10 +818,10 @@ def render_team_logo_picker(games_list: list[dict], team_meta: dict, state_key: 
 
 def render_parlay_card(title: str, subtitle: str, accent: str, legs: list[dict], team_meta: dict, btn_key: str, on_load):
     if not legs:
-        st.warning(f"Not enough active legs available to build {title}.")
+        st.warning(f"Not enough active picks available to build {title}.")
         return
-    comb_prob = float(np.prod([l["model_prob"] for l in legs]))
-    comb_dec = float(np.prod([american_to_decimal(l["book_odds"]) for l in legs]))
+    comb_prob = float(np.prod([float(l.get("model_prob", 0.5)) for l in legs]))
+    comb_dec = float(np.prod([american_to_decimal(int(l.get("book_odds", l.get("odds", -110)))) for l in legs]))
     est_book_odds = decimal_to_american(comb_dec)
     model_fair_odds = prob_to_american(comb_prob)
     book_imp_prob = (1.0 / comb_dec) * 100
@@ -792,36 +830,41 @@ def render_parlay_card(title: str, subtitle: str, accent: str, legs: list[dict],
     leg_html = ""
     for l in legs:
         tlogo = team_logo_html(l.get("team", ""), team_meta, "team-logo-sm")
+        l_odds = int(l.get("book_odds", l.get("odds", -110)))
+        l_detail = str(l.get("detail") or "")
+        l_meta = f"{l.get('game', '')} • {l.get('market', '')}" + (f" • {l_detail}" if l_detail else "")
         leg_html += (
             f"<div style='padding:6px 0; border-bottom:1px solid #1E293B; display:flex; justify-content:space-between; align-items:center; gap:8px;'>"
             f"<div style='display:flex; align-items:center; gap:8px;'>{tlogo}"
-            f"<div><b style='color:#F8FAFC; font-size:0.87rem;'>{html.escape(l['label'])}</b><br/>"
-            f"<span style='font-size:0.73rem; color:#94A3B8;'>{html.escape(l['game'])} • {html.escape(l['market'])} • {html.escape(l['detail'])}</span></div></div>"
-            f"<div style='text-align:right; white-space:nowrap;'><span class='score-font' style='color:{accent}; font-weight:800; font-size:1.0rem;'>{format_odds(l['book_odds'])}</span><br/>"
-            f"<span style='font-size:0.72rem; color:#CBD5E1;'>{l['model_prob']*100:.0f}%</span></div></div>"
+            f"<div><b style='color:#F8FAFC; font-size:0.87rem;'>{html.escape(str(l.get('label', '')))}</b><br/>"
+            f"<span style='font-size:0.73rem; color:#94A3B8;'>{html.escape(l_meta)}</span></div></div>"
+            f"<div style='text-align:right; white-space:nowrap;'><span class='score-font' style='color:{accent}; font-weight:800; font-size:1.0rem;'>{format_odds(l_odds)}</span><br/>"
+            f"<span style='font-size:0.72rem; color:#CBD5E1;'>{float(l.get('model_prob', 0.5))*100:.0f}%</span></div></div>"
         )
 
     st.markdown(
-        f"""
-        <div class="sb-card" style="border-left: 5px solid {accent};">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap;">
-                <div>
-                    <div style="font-size:1.03rem; font-weight:800; color:#FFFFFF;">{title}</div>
-                    <div style="font-size:0.76rem; color:#94A3B8;">{subtitle} • {len(legs)} Legs</div>
+        _clean_html(
+            f"""
+            <div class="sb-card" style="border-left: 5px solid {accent};">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap;">
+                    <div>
+                        <div style="font-size:1.03rem; font-weight:800; color:#FFFFFF;">{title}</div>
+                        <div style="font-size:0.76rem; color:#94A3B8;">{subtitle} • {len(legs)} Legs</div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div class="score-font" style="font-size:1.45rem; font-weight:800; color:{accent}; line-height:1;">{format_odds(est_book_odds)}</div>
+                        <div style="font-size:0.73rem; color:#CBD5E1;">$10 pays <b>${payout_10:,.2f}</b></div>
+                    </div>
                 </div>
-                <div style="text-align:right;">
-                    <div class="score-font" style="font-size:1.45rem; font-weight:800; color:{accent}; line-height:1;">{format_odds(est_book_odds)}</div>
-                    <div style="font-size:0.73rem; color:#CBD5E1;">$10 wins <b>${payout_10:,.2f}</b></div>
+                <div style="display:flex; gap:12px; margin:9px 0 7px 0; background:#0F1722; padding:7px 10px; border-radius:10px; font-size:0.78rem; flex-wrap:wrap;">
+                    <div>Fair Odds: <b style="color:#00E676;">{format_odds(model_fair_odds)}</b></div>
+                    <div>Win Chance: <b style="color:#00E676;">{comb_prob*100:.1f}%</b></div>
+                    <div>Vegas Implied: <b style="color:#38BDF8;">{book_imp_prob:.1f}%</b></div>
                 </div>
+                {leg_html}
             </div>
-            <div style="display:flex; gap:12px; margin:9px 0 7px 0; background:#0F1722; padding:7px 10px; border-radius:10px; font-size:0.78rem; flex-wrap:wrap;">
-                <div>Colten Fair: <b style="color:#00E676;">{format_odds(model_fair_odds)}</b></div>
-                <div>Colten Hit %: <b style="color:#00E676;">{comb_prob*100:.1f}%</b></div>
-                <div>Book Implied: <b style="color:#38BDF8;">{book_imp_prob:.1f}%</b></div>
-            </div>
-            {leg_html}
-        </div>
-        """,
+            """
+        ),
         unsafe_allow_html=True,
     )
     st.button(
@@ -837,48 +880,51 @@ def render_parlay_card(title: str, subtitle: str, accent: str, legs: list[dict],
 # =========================================================
 # 5. GAME CENTER DEEP-DIVE POPUP (st.dialog)
 # =========================================================
-@st.dialog("🏟️ Colten Game Center", width="large")
+@st.dialog("🏟️ 4th & Edge Game Center", width="large")
 def open_game_center_dialog(g: dict, team_meta: dict, game_legs: list[dict], hidden_ids: set[str], on_toggle_leg):
     dd = g["deep_dive"]
     bd = dd["breakdown"]
     wx = g["wx"]
     alogo = team_logo_html(g["away"], team_meta, "team-logo-md")
     hlogo = team_logo_html(g["home"], team_meta, "team-logo-md")
+    away_pts = float(g.get("proj_away", g.get("away_pts", 21.0)))
+    home_pts = float(g.get("proj_home", g.get("home_pts", 21.0)))
 
     st.markdown(
-        f"""
-        <div class="sb-card" style="padding:11px 13px; border-top:3px solid #00E676;">
-            <div class="sb-teams-inline" style="justify-content:center;">
-                {alogo} <span>{g['away']} {g['away_pts']:.1f}</span>
-                <span style="color:#64748B;">@</span>
-                {hlogo} <span>{g['home']} {g['home_pts']:.1f}</span>
+        _clean_html(
+            f"""
+            <div class="sb-card" style="padding:11px 13px; border-top:3px solid #00E676;">
+                <div class="sb-teams-inline" style="justify-content:center;">
+                    {alogo} <span>{g['away']} {away_pts:.1f}</span>
+                    <span style="color:#64748B;">@</span>
+                    {hlogo} <span>{g['home']} {home_pts:.1f}</span>
+                </div>
+                <div style="text-align:center; font-size:0.78rem; color:#94A3B8; margin-top:4px;">
+                    {wx['icon']} {html.escape(wx['label'])} • 🦓 Ref: <b>{html.escape(dd['ref_name'])}</b>
+                </div>
             </div>
-            <div style="text-align:center; font-size:0.78rem; color:#94A3B8; margin-top:4px;">
-                {wx['icon']} {html.escape(wx['label'])} • 🦓 Ref: <b>{html.escape(dd['ref_name'])}</b>
-            </div>
-        </div>
-        """,
+            """
+        ),
         unsafe_allow_html=True,
     )
 
-    # Team-vs-Team Comparison Table
-    st.markdown("#### 📊 Matchup Tale of the Tape")
+    st.markdown("#### 📊 Team-vs-Team Tale of the Tape")
     comp_rows = [
-        ("Colten Off Rank",      f"#{dd['away_off_rk']}",            f"#{dd['home_off_rk']}"),
-        ("Colten Def Rank",      f"#{dd['away_def_rk']}",            f"#{dd['home_def_rk']}"),
-        ("SOS-Adj Off EPA/Play", f"{dd['away_epa']:+.3f}",           f"{dd['home_epa']:+.3f}"),
-        ("SOS-Adj Def EPA Alw",  f"{dd['away_def_epa']:+.3f}",       f"{dd['home_def_epa']:+.3f}"),
-        ("Pass Rate Over Exp",   f"{dd['away_proe']:+.1f}%",         f"{dd['home_proe']:+.1f}%"),
-        ("OL Pressure Allowed",  f"{dd['away_press_alw']:.1f}%",     f"{dd['home_press_alw']:.1f}%"),
-        ("DL Pressure Gen",      f"{dd['away_dl_press']:.1f}%",      f"{dd['home_dl_press']:.1f}%"),
-        ("Red-Zone TD Rate",     f"{dd['away_rz']:.1f}%",            f"{dd['home_rz']:.1f}%"),
-        ("Special Teams EPA/g",  f"{dd['away_st']:+.2f}",            f"{dd['home_st']:+.2f}"),
-        ("Days of Rest",         f"{dd['away_rest']} days",          f"{dd['home_rest']} days"),
+        ("Offense Power Rank",     f"#{dd['away_off_rk']}",            f"#{dd['home_off_rk']}"),
+        ("Defense Power Rank",     f"#{dd['away_def_rk']}",            f"#{dd['home_def_rk']}"),
+        ("Offense Efficiency",     f"{dd['away_epa']:+.3f}",           f"{dd['home_epa']:+.3f}"),
+        ("Defense Allowed",        f"{dd['away_def_epa']:+.3f}",       f"{dd['home_def_epa']:+.3f}"),
+        ("Pass-Heavy Rate (PROE)", f"{dd['away_proe']:+.1f}%",         f"{dd['home_proe']:+.1f}%"),
+        ("O-Line Pressure Allow",  f"{dd['away_press_alw']:.1f}%",     f"{dd['home_press_alw']:.1f}%"),
+        ("D-Line Pressure Rate",   f"{dd['away_dl_press']:.1f}%",      f"{dd['home_dl_press']:.1f}%"),
+        ("Red-Zone TD Rate",       f"{dd['away_rz']:.1f}%",            f"{dd['home_rz']:.1f}%"),
+        ("Special Teams Impact",   f"{dd['away_st']:+.2f}",            f"{dd['home_st']:+.2f}"),
+        ("Days of Rest",           f"{dd['away_rest']} days",          f"{dd['home_rest']} days"),
     ]
     tbl_html = (
         f"<table style='width:100%; border-collapse:collapse; font-size:0.80rem;'>"
         f"<tr style='border-bottom:1px solid #263547; color:#94A3B8;'>"
-        f"<th style='text-align:left; padding:5px;'>Metric</th>"
+        f"<th style='text-align:left; padding:5px;'>Stat</th>"
         f"<th style='text-align:center; padding:5px;'>{g['away']}</th>"
         f"<th style='text-align:center; padding:5px;'>{g['home']}</th></tr>"
     )
@@ -892,8 +938,7 @@ def open_game_center_dialog(g: dict, team_meta: dict, game_legs: list[dict], hid
     tbl_html += "</table>"
     st.markdown(tbl_html, unsafe_allow_html=True)
 
-    # Colten Model Adjustment Breakdown
-    st.markdown("#### 🧠 Colten Model Point Adjustments")
+    st.markdown("#### 🧠 Why the Line Moved (Point Adjustments)")
     a1, a2, a3, a4 = st.columns(4)
     a1.metric("Home/Alt", f"{bd['hfa']:+.1f}")
     a2.metric("Rest Edge", f"{bd['rest_diff']:+.1f}")
@@ -901,14 +946,13 @@ def open_game_center_dialog(g: dict, team_meta: dict, game_legs: list[dict], hid
     a4.metric("Weather Tot", f"{wx['total_adj']:+.1f}")
 
     b1, b2, b3, b4 = st.columns(4)
-    b1.metric("TO Regress", f"{bd['to_diff']:+.1f}")
+    b1.metric("TO Luck", f"{bd['to_diff']:+.1f}")
     b2.metric("Spec Teams", f"{bd['st_diff']:+.1f}")
     b3.metric("Pace Tot", f"{bd['pace_pts']:+.1f}")
     b4.metric("Ref Crew", f"{bd['ref_tot_adj']:+.1f}")
     st.caption(f"Positive spread adjustments favor **{g['home']}**; negative values favor **{g['away']}**.")
 
-    # Top 3 Positive-Edge Plays in This Game
-    st.markdown("#### 🎯 Top 3 Model Edges in This Game")
+    st.markdown("#### 🎯 Top 3 Best Value Picks in This Game")
     top_edges = sorted(
         [
             l for l in game_legs
@@ -924,11 +968,12 @@ def open_game_center_dialog(g: dict, team_meta: dict, game_legs: list[dict], hid
         for leg in top_edges:
             sel = leg["id"] in st.session_state.slip
             ev_pct = leg.get("ev", 0.0) * 100.0
+            l_odds = int(leg.get("book_odds", leg.get("odds", -110)))
             c1, c2 = st.columns([3.3, 1.3])
             with c1:
                 st.markdown(
-                    f"**{leg['label']}** ({format_odds(leg['book_odds'])})  \n"
-                    f"<span style='font-size:0.78rem; color:#94A3B8;'>{html.escape(leg['detail'])} • Edge: <b style='color:#00E676;'>{ev_pct:+.1f}%</b></span>",
+                    f"**{leg['label']}** ({format_odds(l_odds)})  \n"
+                    f"<span style='font-size:0.78rem; color:#94A3B8;'>{html.escape(str(leg.get('detail', '')))} • Edge: <b style='color:#00E676;'>{ev_pct:+.1f}%</b></span>",
                     unsafe_allow_html=True,
                 )
             with c2:
