@@ -6,6 +6,8 @@ import re
 import numpy as np
 import pandas as pd
 import streamlit as st
+import hashlib
+import json
 
 try:
     import resource
@@ -785,15 +787,28 @@ def _parse_home_handicap(g: dict) -> float:
     return -vs
 
 
-def _extract_proj_scores(g: dict) -> tuple[float, float, str, str]:
-    """Finds the exact projected score keys in game dict without assuming naming."""
-    for ak, hk in [("proj_away", "proj_home"), ("away_proj", "home_proj"), ("pred_away", "pred_home"), ("model_away", "model_home")]:
+def _extract_proj_scores(g: dict) -> tuple[float, float, str | None, str | None]:
+    dd = g.get("deep_dive") if isinstance(g.get("deep_dive"), dict) else {}
+    pairs = (
+        ("proj_away", "proj_home"),
+        ("away_proj", "home_proj"),
+        ("pred_away", "pred_home"),
+        ("model_away", "model_home"),
+        ("away_pts", "home_pts"),
+        ("away_score", "home_score"),
+    )
+    for ak, hk in pairs:
         if g.get(ak) is not None and g.get(hk) is not None:
             return float(g[ak]), float(g[hk]), ak, hk
-    tot = float(g.get("model_total", g.get("vegas_total", 44.5)) or 44.5)
-    hw_p = float(g.get("model_home_win_p", 0.5) or 0.5)
-    margin = norm_ppf(hw_p) * 13.4
-    return (tot - margin) / 2.0, (tot + margin) / 2.0, "", ""
+    for ak, hk in pairs:
+        if dd.get(ak) is not None and dd.get(hk) is not None:
+            return float(dd[ak]), float(dd[hk]), ak, hk
+
+    vegas_tot = float(g.get("vegas_total", 44.5) or 44.5)
+    model_sp = float(g.get("model_spread", 0.0) or 0.0)
+    pa = max(6.0, (vegas_tot - model_sp) / 2.0)
+    ph = max(6.0, (vegas_tot + model_sp) / 2.0)
+    return pa, ph, None, None
 
 
 def _prop_dist_prob(proj: float, line: float, prop_label: str, pos: str, is_under: bool, adot: float | None = None) -> float:
@@ -874,6 +889,9 @@ def enhance_bundle_with_quant(
     # ---- 1. UPGRADE GAMES (RIDGE SPLIT EPA + TRAVEL/ALT + KEY NUMBERS + MARKET SHRINK) ----
     game_spread_by_matchup = {}
     game_quant_notes = {}
+    cfg_sig = hashlib.md5(
+        json.dumps(cfg, sort_keys=True, default=str).encode("utf-8")
+    ).hexdigest()[:8]
 
     for g in out.get("games_list", []):
         away = _norm_tm(g.get("away"))
@@ -931,14 +949,59 @@ def enhance_bundle_with_quant(
         over_p = calibrate_prob(market_shrink_prob(p_over_raw, 0.50, anchor), cal_t)
         under_p = 1.0 - over_p
 
-        # Write upgraded values back into game dict & game legs
+        # Write upgraded scores back to top-level game dict & deep_dive so Sim + Cards stay synced
+        r_away = round(new_away_pts, 1)
+        r_home = round(new_home_pts, 1)
+        r_margin = round(new_margin, 2)
+        r_total = round(new_total, 2)
+
+        g["proj_away"] = r_away
+        g["proj_home"] = r_home
+        g["model_spread"] = r_margin
+        g["model_total"] = r_total
         if ak and hk:
-            g[ak] = round(new_away_pts, 1)
-            g[hk] = round(new_home_pts, 1)
-        if "model_spread" in g:
-            g["model_spread"] = round(new_margin, 2)
-        if "model_total" in g:
-            g["model_total"] = round(new_total, 2)
+            g[ak] = r_away
+            g[hk] = r_home
+        if "away_pts" in g:
+            g["away_pts"] = r_away
+        if "home_pts" in g:
+            g["home_pts"] = r_home
+
+        if isinstance(g.get("deep_dive"), dict):
+            dd = g["deep_dive"]
+            dd["proj_away"] = r_away
+            dd["proj_home"] = r_home
+            dd["model_spread"] = r_margin
+            dd["model_total"] = r_total
+            if ak and hk and ak in dd and hk in dd:
+                dd[ak] = r_away
+                dd[hk] = r_home
+            if "away_pts" in dd:
+                dd["away_pts"] = r_away
+            if "home_pts" in dd:
+                dd["home_pts"] = r_home
+
+        # Attach Ridge Pass/Rush splits + PROE (decimal) for colten_sim.py
+        ra_d = ridge.get(away, {})
+        rh_d = ridge.get(home, {})
+        away_proe_pct = _team_proe_before(qdata["team_proe"], away, selected_week, decay_a)
+        home_proe_pct = _team_proe_before(qdata["team_proe"], home, selected_week, decay_a)
+
+        g["quant_sim"] = {
+            "enabled": True,
+            "cfg_sig": cfg_sig,
+            "pass_weight": pass_w,
+            "away_pass_off": float(ra_d.get("pass_off", 0.0)),
+            "away_rush_off": float(ra_d.get("rush_off", 0.0)),
+            "away_pass_def": float(ra_d.get("pass_def", 0.0)),
+            "away_rush_def": float(ra_d.get("rush_def", 0.0)),
+            "home_pass_off": float(rh_d.get("pass_off", 0.0)),
+            "home_rush_off": float(rh_d.get("rush_off", 0.0)),
+            "home_pass_def": float(rh_d.get("pass_def", 0.0)),
+            "home_rush_def": float(rh_d.get("rush_def", 0.0)),
+            "away_proe": float(away_proe_pct) / 100.0,
+            "home_proe": float(home_proe_pct) / 100.0,
+        }
 
         g["model_home_win_p"] = round(home_win_p, 4)
         g["model_away_win_p"] = round(away_win_p, 4)
@@ -1079,6 +1142,7 @@ def enhance_bundle_with_quant(
         "deep_short": {tm: tuple(round(x, 3) for x in _deep_short_def_before(qdata["deep_short_def"], tm, selected_week)) for tm in ridge},
         "game_notes": game_quant_notes,
         "vacated_beneficiaries": vacated_beneficiaries,
+        "cfg_sig": cfg_sig,
         "n_pbp_rows": qdata["n_pbp_rows"],
         "ram_mb": get_process_ram_mb(),
     }
