@@ -1,241 +1,387 @@
-import html
-import pandas as pd
 import streamlit as st
+import pandas as pd
+
 from colten_quant import (
     DEFAULT_QUANT_CFG,
-    evaluate_walkforward_quant,
     get_process_ram_mb,
     optimize_quant_hyperparams,
     price_slip_gaussian_copula,
 )
 
+RAM_BUDGET_MB = 1024.0
 
-def _fmt_odds(o: int) -> str:
-    return f"+{o}" if int(o) > 0 else str(int(o))
+TOGGLE_KEYS = {
+    "enabled": "q_en_tg",
+    "use_vacated": "q_vac_tg",
+    "use_travel_alt": "q_trv_tg",
+}
+
+SLIDER_SPECS = {
+    "market_anchor": {
+        "key": "q_mkt_sl",
+        "label": "Market Shrinkage (Anchor)",
+        "min": 0.00,
+        "max": 0.85,
+        "step": 0.01,
+        "decimals": 2,
+        "fmt": "%.2f",
+        "help": "Blends raw model probabilities toward no-vig sportsbook lines to filter noise.",
+    },
+    "pass_weight": {
+        "key": "q_passw_sl",
+        "label": "Dropback vs. Rush EPA Share",
+        "min": 0.50,
+        "max": 0.95,
+        "step": 0.01,
+        "decimals": 2,
+        "fmt": "%.2f",
+        "help": "Weight assigned to pass EPA vs. rush EPA in Ridge matchup ratings.",
+    },
+    "ridge_lam": {
+        "key": "q_ridge_sl",
+        "label": "L2 Ridge Shrinkage (λ)",
+        "min": 0.5,
+        "max": 40.0,
+        "step": 0.5,
+        "decimals": 1,
+        "fmt": "%.1f",
+        "help": "Higher λ pulls small-sample team ratings closer to league average.",
+    },
+    "decay_alpha": {
+        "key": "q_decay_sl",
+        "label": "Exponential Time-Decay (α)",
+        "min": 0.00,
+        "max": 1.00,
+        "step": 0.01,
+        "decimals": 2,
+        "fmt": "%.2f",
+        "help": "Controls how aggressively recent weeks are weighted over earlier weeks.",
+    },
+    "cal_temp": {
+        "key": "q_temp_sl",
+        "label": "Calibration Temperature (T)",
+        "min": 0.50,
+        "max": 1.50,
+        "step": 0.01,
+        "decimals": 2,
+        "fmt": "%.2f",
+        "help": "Values > 1.00 soften extreme win probabilities; values < 1.00 sharpen them.",
+    },
+}
 
 
-def render_quant_pro_panel(
-    bundle: dict,
-    season: int,
-    selected_week: int,
-    slip: dict,
-):
-    """
-    Standalone Quant Pro Control Room mounted inside 🧪 Lab:
-      - Live RAM budget gauge (< 100 MB target)
-      - Quant Engine sliders (Ridge, Decay, Pass/Rush Split, Market Anchor, Calibration)
-      - 1-Tap Walk-Forward Log-Loss Auto-Optimizer + Calibration Table
-      - Gaussian Copula SGP Pricer for your active Bet Slip
-      - 32-Team Ridge Split Pass/Rush Power Matrix & Weekly Mismatch Radar
-    """
-    cfg = st.session_state.quant_cfg
-    qmeta = bundle.get("quant_meta") or {}
-    ram_mb = get_process_ram_mb()
-    ram_color = "#00E676" if ram_mb < 85 else ("#FACC15" if ram_mb < 100 else "#F87171")
+def _clamp_round(val: float, spec: dict) -> float:
+    clamped = max(spec["min"], min(spec["max"], float(val)))
+    return round(clamped, spec["decimals"])
+
+
+def _ensure_quant_state() -> dict:
+    """Guarantees quant_cfg and all widget keys exist before rendering."""
+    cfg = {**DEFAULT_QUANT_CFG, **(st.session_state.get("quant_cfg") or {})}
+    st.session_state["quant_cfg"] = cfg
+
+    for cfg_key, w_key in TOGGLE_KEYS.items():
+        if w_key not in st.session_state:
+            st.session_state[w_key] = bool(cfg.get(cfg_key, True))
+
+    for cfg_key, spec in SLIDER_SPECS.items():
+        w_key = spec["key"]
+        if w_key not in st.session_state:
+            st.session_state[w_key] = _clamp_round(cfg.get(cfg_key, DEFAULT_QUANT_CFG.get(cfg_key, spec["min"])), spec)
+
+    return cfg
+
+
+def _sync_cfg_from_widgets() -> None:
+    """on_change callback: pushes live widget changes into quant_cfg BEFORE app.py recomputes bundle."""
+    cfg = {**DEFAULT_QUANT_CFG, **(st.session_state.get("quant_cfg") or {})}
+    for cfg_key, w_key in TOGGLE_KEYS.items():
+        if w_key in st.session_state:
+            cfg[cfg_key] = bool(st.session_state[w_key])
+    for cfg_key, spec in SLIDER_SPECS.items():
+        w_key = spec["key"]
+        if w_key in st.session_state:
+            cfg[cfg_key] = _clamp_round(st.session_state[w_key], spec)
+    st.session_state["quant_cfg"] = cfg
+
+
+def _apply_cfg_to_state(new_cfg: dict, toast_msg: str = "Settings applied to live model & sliders.") -> None:
+    """on_click callback: updates quant_cfg AND moves every slider/toggle atomically before rerun."""
+    cfg = {**DEFAULT_QUANT_CFG, **(st.session_state.get("quant_cfg") or {})}
+    for k, v in (new_cfg or {}).items():
+        cfg[k] = v
+
+    for cfg_key, w_key in TOGGLE_KEYS.items():
+        if cfg_key in cfg:
+            bval = bool(cfg[cfg_key])
+            cfg[cfg_key] = bval
+            st.session_state[w_key] = bval
+
+    for cfg_key, spec in SLIDER_SPECS.items():
+        if cfg_key in cfg:
+            fval = _clamp_round(cfg[cfg_key], spec)
+            cfg[cfg_key] = fval
+            st.session_state[spec["key"]] = fval
+
+    st.session_state["quant_cfg"] = cfg
+    st.session_state["_quant_toast"] = toast_msg
+
+
+def _fmt_odds(val) -> str:
+    if val is None:
+        return "—"
+    if isinstance(val, str):
+        return val
+    iv = int(round(float(val)))
+    return f"+{iv}" if iv > 0 else f"{iv}"
+
+
+def _extract_eval_metric(ev: dict, keys: tuple[str, ...]) -> float | None:
+    if not isinstance(ev, dict):
+        return None
+    for k in keys:
+        if ev.get(k) is not None:
+            return float(ev[k])
+    return None
+
+
+def render_quant_pro_panel(bundle: dict, season: int, selected_week: int, slip=None) -> None:
+    """Renders the Quant Pro Control Room inside the 🧪 Lab tab."""
+    cfg = _ensure_quant_state()
+
+    toast_msg = st.session_state.pop("_quant_toast", None)
+    if toast_msg:
+        st.toast(toast_msg, icon="✅")
+
+    qmeta = (bundle or {}).get("quant_meta") or {}
+    ram_mb = float(qmeta.get("ram_mb") or get_process_ram_mb())
+    enabled = bool(cfg.get("enabled", True))
+
+    if ram_mb < 600.0:
+        ram_color = "#22c55e"
+    elif ram_mb < 850.0:
+        ram_color = "#eab308"
+    else:
+        ram_color = "#ef4444"
+
+    status_bg = "rgba(34,197,94,0.16)" if enabled else "rgba(148,163,184,0.16)"
+    status_fg = "#4ade80" if enabled else "#94a3b8"
+    status_txt = "QUANT ENGINE LIVE" if enabled else "QUANT BYPASSED (BASE MODEL)"
 
     st.markdown(
         f"""
-        <div class="sb-card" style="padding:14px 16px; border:1px solid #10B981; background:linear-gradient(135deg, #064E3B 0%, #0F172A 65%, #111C2F 100%); margin-bottom:10px;">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-                <div>
-                    <div style="font-size:1.05rem; font-weight:900; color:#F8FAFC;">🧠 Colten Quant Pro Engine</div>
-                    <div style="font-size:0.78rem; color:#CBD5E1;">
-                        L2 Ridge Split EPA • Key-Number PMF (3/7/6/10/14) • Gamma/NegBin Props • Gaussian Copula SGP
-                    </div>
-                </div>
-                <span style="background:rgba(11,18,32,0.85); border:1px solid {ram_color}; color:{ram_color}; border-radius:999px; padding:4px 10px; font-size:0.75rem; font-weight:900;">
-                    RAM: {ram_mb:.1f} / 100 MB
-                </span>
-            </div>
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;
+                    gap:10px;padding:12px 14px;border-radius:12px;
+                    background:rgba(15,23,42,0.65);border:1px solid rgba(148,163,184,0.22);margin-bottom:12px;">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <span style="font-size:1.05rem;font-weight:700;letter-spacing:0.2px;">🧠 Quant Pro Control Room</span>
+            <span style="font-size:0.75rem;font-weight:700;padding:3px 9px;border-radius:999px;
+                         background:{status_bg};color:{status_fg};border:1px solid {status_fg}44;">
+              {status_txt}
+            </span>
+          </div>
+          <div style="font-size:0.8rem;font-weight:600;padding:3px 10px;border-radius:999px;
+                      background:rgba(2,6,23,0.6);border:1px solid {ram_color}66;color:{ram_color};">
+            RAM {ram_mb:.1f} / {RAM_BUDGET_MB:.0f} MB
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 
-    t1, t2, t3, t4 = st.tabs(["⚙️ Engine Tuning", "⚡ Log-Loss Optimizer", "🔗 Copula SGP", "📊 Ridge Matrix"])
+    tab_tune, tab_opt, tab_copula, tab_ridge = st.tabs(
+        ["⚙️ Engine Tuning", "⚡ Log-Loss Optimizer", "🔗 Copula SGP", "📊 Ridge Splits & Notes"]
+    )
 
-    # ---- TAB 1: LIVE QUANT CONTROLS ----
-    with t1:
-        c_en, c_vac, c_trv = st.columns(3)
-        with c_en:
-            cfg["enabled"] = st.toggle("🧠 Quant Engine Active", value=bool(cfg["enabled"]), key="q_en_tog")
-        with c_vac:
-            cfg["use_vacated"] = st.toggle("🎯 Vacated Targets", value=bool(cfg["use_vacated"]), key="q_vac_tog")
-        with c_trv:
-            cfg["use_travel_alt"] = st.toggle("✈️ Travel & Altitude", value=bool(cfg["use_travel_alt"]), key="q_trv_tog")
+    # ---- TAB 1: ENGINE TUNING ----
+    with tab_tune:
+        t1, t2, t3 = st.columns(3)
+        t1.toggle("Quant Engine Active", key="q_en_tg", on_change=_sync_cfg_from_widgets)
+        t2.toggle("Vacated Targets Active", key="q_vac_tg", on_change=_sync_cfg_from_widgets)
+        t3.toggle("Travel & Altitude Active", key="q_trv_tg", on_change=_sync_cfg_from_widgets)
 
-        s1, s2 = st.columns(2)
-        with s1:
-            cfg["market_anchor"] = st.slider(
-                "Market Shrinkage Anchor",
-                min_value=0.0, max_value=0.55, value=float(cfg["market_anchor"]), step=0.02,
-                help="Blends Colten Model with No-Vig Sportsbook lines to eliminate phantom edges.",
-                key="q_anchor_sl",
-            )
-            cfg["pass_weight"] = st.slider(
-                "Dropback vs. Rush EPA Share",
-                min_value=0.55, max_value=0.90, value=float(cfg["pass_weight"]), step=0.02,
-                help="NFL dropback EPA is ~3x more predictive than rushing EPA (0.74 = ~3:1 split).",
-                key="q_passw_sl",
-            )
-            cfg["ridge_lam"] = st.slider(
-                "Ridge Shrinkage (λ)",
-                min_value=60.0, max_value=400.0, value=float(cfg["ridge_lam"]), step=10.0,
-                help="Higher λ pulls small-sample teams closer to league average.",
-                key="q_lam_sl",
-            )
-        with s2:
-            cfg["decay_alpha"] = st.slider(
-                "Exponential Time-Decay (α)",
-                min_value=0.02, max_value=0.32, value=float(cfg["decay_alpha"]), step=0.02,
-                help="Higher α weights recent weeks more heavily via exp(-α × weeks_ago).",
-                key="q_dec_sl",
-            )
-            cfg["cal_temp"] = st.slider(
-                "Calibration Temperature",
-                min_value=0.85, max_value=1.40, value=float(cfg["cal_temp"]), step=0.02,
-                help="> 1.00 dampens overconfident 75%+ tail probabilities for safer Kelly sizing.",
-                key="q_cal_sl",
-            )
-            if st.button("↺ Reset Quant Defaults", key="q_reset_btn", use_container_width=True):
-                st.session_state.quant_cfg = dict(DEFAULT_QUANT_CFG)
-                st.rerun()
+        st.divider()
+        c_left, c_right = st.columns(2)
+        slider_order = ["market_anchor", "pass_weight", "ridge_lam", "decay_alpha", "cal_temp"]
+        for idx, cfg_key in enumerate(slider_order):
+            spec = SLIDER_SPECS[cfg_key]
+            col = c_left if idx % 2 == 0 else c_right
+            with col:
+                st.slider(
+                    spec["label"],
+                    min_value=spec["min"],
+                    max_value=spec["max"],
+                    step=spec["step"],
+                    format=spec["fmt"],
+                    help=spec["help"],
+                    key=spec["key"],
+                    on_change=_sync_cfg_from_widgets,
+                )
 
-        # Weekly Travel/Altitude & Vacated Target Alerts
-        notes = qmeta.get("game_notes") or {}
-        travel_hits = [(m, info["travel_tags"]) for m, info in notes.items() if info.get("travel_tags")]
-        vac_hits = qmeta.get("vacated_beneficiaries") or []
-        if travel_hits:
-            st.markdown("**✈️ Active Week Travel & Altitude Adjustments:**")
-            for m, tags in travel_hits:
-                st.caption(f"**{m}:** " + " • ".join(tags))
-        if vac_hits:
-            st.markdown("**🎯 Active Vacated Target Boosts (from Hidden/Out Players):**")
-            st.caption("  |  ".join(f"**{v['player']} ({v['team']})** +{v['boost_pct']:.1f}%" for v in vac_hits[:8]))
+        st.button(
+            "↩️ Reset Tuning to Defaults",
+            key="q_reset_defaults_btn",
+            on_click=_apply_cfg_to_state,
+            args=(DEFAULT_QUANT_CFG, "Quant settings reset to defaults."),
+        )
 
-    # ---- TAB 2: WALK-FORWARD PROPER SCORING AUDIT & 1-TAP AUTO-OPTIMIZER ----
-    with t2:
+    # ---- TAB 2: WALK-FORWARD LOG-LOSS OPTIMIZER ----
+    with tab_opt:
         st.caption(
-            f"Evaluates Weeks **4 through {max(4, selected_week - 1)}** strictly out-of-sample "
-            "(each week uses ONLY prior weeks' play-by-play data) on **Log-Loss**, **Brier Score**, and **Spread MAE**."
-        )
-        cur_ev = evaluate_walkforward_quant(
-            season, selected_week,
-            cfg["ridge_lam"], cfg["decay_alpha"], cfg["pass_weight"],
-            cfg["market_anchor"], cfg["cal_temp"], cfg["use_travel_alt"],
+            f"Runs out-of-sample walk-forward coordinate search across {season} weeks 1–{max(1, int(selected_week) - 1)} "
+            "to minimize probability log-loss and Brier score."
         )
 
-        if cur_ev.get("n_games", 0) == 0:
-            st.info("Need completed games from Week 4+ to run the walk-forward proper scoring audit.")
-        else:
-            m1, m2, m3, m4 = st.columns(4)
-            m1.metric("Log-Loss", f"{cur_ev['log_loss']:.4f}", "Lower = sharper")
-            m2.metric("Brier Score", f"{cur_ev['brier']:.4f}", "Lower = sharper")
-            m3.metric("Spread MAE", f"{cur_ev['spread_mae']:.2f} pts", f"{cur_ev['n_games']} games")
-            m4.metric("ATS / ML", f"{cur_ev['ats_pct']:.1f}%", f"{cur_ev['ats_w']}-{cur_ev['ats_l']} ATS • {cur_ev['ml_pct']:.1f}% ML")
-
-            if cur_ev.get("cal_rows"):
-                st.markdown("**🎯 Probability Calibration Check (Does a 60% pick actually hit 60%?)**")
-                st.dataframe(pd.DataFrame(cur_ev["cal_rows"]), use_container_width=True, hide_index=True)
-
-            if st.button("⚡ Auto-Optimize Weights (Minimize 2026 Walk-Forward Log-Loss)", key="q_opt_run", type="primary", use_container_width=True):
-                with st.spinner("Optimizing Ridge λ, Decay α, Pass/Rush Split, Market Anchor & Calibration..."):
-                    res = optimize_quant_hyperparams(season, selected_week)
-                st.session_state["q_last_opt"] = res
-
-            opt_res = st.session_state.get("q_last_opt")
-            if opt_res and opt_res.get("opt_eval", {}).get("n_games", 0) > 0:
-                be = opt_res["base_eval"]
-                oe = opt_res["opt_eval"]
-                bc = opt_res["best_cfg"]
-                st.success(
-                    f"**Optimal Found!** Log-Loss: `{be['log_loss']:.4f}` → **`{oe['log_loss']:.4f}`** • "
-                    f"Brier: `{be['brier']:.4f}` → **`{oe['brier']:.4f}`** • "
-                    f"Spread MAE: `{be['spread_mae']:.2f}` → **`{oe['spread_mae']:.2f}`** • "
-                    f"ATS: **{oe['ats_w']}-{oe['ats_l']} ({oe['ats_pct']:.1f}%)**"
+        if st.button("⚡ Auto-Optimize Weights", key="q_run_opt_btn", type="primary", use_container_width=True):
+            with st.spinner("Running walk-forward log-loss optimization..."):
+                st.session_state["quant_opt_result"] = optimize_quant_hyperparams(
+                    season=int(season),
+                    max_week=int(selected_week),
                 )
-                st.caption(
-                    f"Optimal Settings → Ridge λ: **{bc['ridge_lam']:.0f}** | Decay α: **{bc['decay_alpha']:.2f}** | "
-                    f"Pass Share: **{bc['pass_weight']*100:.0f}%** | Market Anchor: **{bc['market_anchor']*100:.0f}%** | "
-                    f"Cal Temp: **{bc['cal_temp']:.2f}**"
+
+        opt_res = st.session_state.get("quant_opt_result")
+        if isinstance(opt_res, dict) and (opt_res.get("best_cfg") or opt_res.get("best_params")):
+            best_cfg = opt_res.get("best_cfg") or opt_res.get("best_params") or {}
+            base_ev = opt_res.get("base_eval") or {}
+            opt_ev = opt_res.get("opt_eval") or {}
+
+            base_ll = _extract_eval_metric(base_ev, ("log_loss", "logloss", "ll"))
+            opt_ll = _extract_eval_metric(opt_ev, ("log_loss", "logloss", "ll"))
+            base_br = _extract_eval_metric(base_ev, ("brier", "brier_score", "bs"))
+            opt_br = _extract_eval_metric(opt_ev, ("brier", "brier_score", "bs"))
+            n_games = opt_ev.get("n_games") or opt_ev.get("n") or base_ev.get("n_games") or base_ev.get("n")
+
+            m1, m2, m3 = st.columns(3)
+            if opt_ll is not None:
+                delta_ll = (opt_ll - base_ll) if base_ll is not None else None
+                m1.metric(
+                    "Optimized Log-Loss",
+                    f"{opt_ll:.4f}",
+                    delta=f"{delta_ll:+.4f}" if delta_ll is not None else None,
+                    delta_color="inverse",
                 )
-                if st.button("✅ Apply Optimal Settings to Live Model", key="q_apply_opt", type="primary", use_container_width=True):
-                    st.session_state.quant_cfg.update({
-                        "ridge_lam": bc["ridge_lam"],
-                        "decay_alpha": bc["decay_alpha"],
-                        "pass_weight": bc["pass_weight"],
-                        "market_anchor": bc["market_anchor"],
-                        "cal_temp": bc["cal_temp"],
+            if opt_br is not None:
+                delta_br = (opt_br - base_br) if base_br is not None else None
+                m2.metric(
+                    "Optimized Brier",
+                    f"{opt_br:.4f}",
+                    delta=f"{delta_br:+.4f}" if delta_br is not None else None,
+                    delta_color="inverse",
+                )
+            if n_games is not None:
+                m3.metric("Out-of-Sample Games", f"{int(n_games)}")
+
+            rows = []
+            for cfg_key, spec in SLIDER_SPECS.items():
+                if cfg_key in best_cfg:
+                    cur_v = cfg.get(cfg_key)
+                    opt_v = _clamp_round(best_cfg[cfg_key], spec)
+                    rows.append({
+                        "Parameter": spec["label"],
+                        "Current": f"{float(cur_v):.{spec['decimals']}f}" if cur_v is not None else "—",
+                        "Optimal": f"{opt_v:.{spec['decimals']}f}",
                     })
-                    st.rerun()
+            if rows:
+                st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
-    # ---- TAB 3: GAUSSIAN COPULA SGP PRICER (ACTIVE BET SLIP) ----
-    with t3:
-        legs = list((slip or {}).values())
-        if len(legs) < 2:
-            st.info("Add **2+ legs** to your **🎫 Bet Slip** (especially Same-Game Parlay legs) to compute exact Gaussian Copula correlated odds.")
-        else:
-            cop = price_slip_gaussian_copula(legs, n_draws=4000)
-            lift_c = "#00E676" if cop["lift_pct"] > 2 else ("#F87171" if cop["lift_pct"] < -2 else "#38BDF8")
-            st.markdown(
-                f"""
-                <div class="sb-card" style="padding:13px 15px; border:1px solid {lift_c}; margin-bottom:10px;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-                        <div>
-                            <div style="font-size:0.74rem; color:#94A3B8; font-weight:800;">NAIVE INDEPENDENT ODDS</div>
-                            <div style="font-size:1.15rem; font-weight:900; color:#CBD5E1;">{_fmt_odds(cop['indep_odds'])} ({cop['indep_prob']*100:.1f}%)</div>
-                        </div>
-                        <div style="text-align:center;">
-                            <div style="font-size:0.74rem; color:#94A3B8; font-weight:800;">CORRELATION LIFT</div>
-                            <div style="font-size:1.10rem; font-weight:900; color:{lift_c};">{cop['lift_pct']:+.1f}%</div>
-                        </div>
-                        <div style="text-align:right;">
-                            <div style="font-size:0.74rem; color:#94A3B8; font-weight:800;">TRUE COPULA FAIR SGP</div>
-                            <div style="font-size:1.25rem; font-weight:900; color:{lift_c};">{_fmt_odds(cop['copula_odds'])} ({cop['copula_prob']*100:.1f}%)</div>
-                        </div>
-                    </div>
-                </div>
-                """,
-                unsafe_allow_html=True,
+            st.button(
+                "✅ Apply Optimal Settings to Live Model",
+                key="q_apply_opt_btn",
+                type="primary",
+                use_container_width=True,
+                on_click=_apply_cfg_to_state,
+                args=(best_cfg, "Optimal settings applied to live model & sliders!"),
             )
-            if cop["pairs"]:
-                st.markdown("**Active Pairwise SGP Correlations Detected:**")
-                for pr in cop["pairs"]:
-                    c_col = "#00E676" if pr["corr"] > 0 else "#F87171"
-                    tag = "Positive Stack" if pr["corr"] > 0 else "Negative Conflict"
-                    st.markdown(
-                        f"<div style='font-size:0.80rem; color:#CBD5E1; margin-bottom:4px;'>"
-                        f"<b style='color:{c_col};'>{pr['corr']:+.2f} ({tag})</b> — {html.escape(pr['leg_a'])} ↔ {html.escape(pr['leg_b'])}"
-                        f"</div>",
-                        unsafe_allow_html=True,
-                    )
-            else:
-                st.caption("All legs are across separate games or uncorrelated — Copula matches independent pricing.")
+        else:
+            st.info("Click **⚡ Auto-Optimize Weights** to find the sharpest parameters for this season.")
 
-    # ---- TAB 4: 32-TEAM RIDGE SPLIT PASS/RUSH POWER MATRIX ----
-    with t4:
+    # ---- TAB 3: GAUSSIAN COPULA SGP PRICER ----
+    with tab_copula:
+        legs = list(slip.values()) if isinstance(slip, dict) else list(slip or [])
+        if len(legs) < 2:
+            st.info("Add at least **2 legs** to your Bet Slip to price same-game & cross-leg correlation with the Gaussian Copula.")
+        else:
+            res = price_slip_gaussian_copula(legs)
+            indep_p = float(res.get("indep_prob", 0.0))
+            cop_p = float(res.get("copula_prob", 0.0))
+            lift_pct = float(res.get("lift_pct", 0.0))
+
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Independent Prob", f"{indep_p * 100:.2f}%", _fmt_odds(res.get("indep_odds")))
+            c2.metric("Copula Correlated Prob", f"{cop_p * 100:.2f}%", _fmt_odds(res.get("copula_odds")))
+            c3.metric("Correlation Lift", f"{lift_pct:+.1f}%")
+
+            pairs = res.get("pairs") or []
+            if pairs:
+                pair_rows = []
+                for p in pairs:
+                    if isinstance(p, dict):
+                        pair_rows.append({
+                            "Leg A": p.get("leg_a") or p.get("a") or "",
+                            "Leg B": p.get("leg_b") or p.get("b") or "",
+                            "ρ (Corr)": round(float(p.get("rho", p.get("corr", 0.0))), 3),
+                            "Reason": p.get("reason") or p.get("type") or "",
+                        })
+                    elif isinstance(p, (list, tuple)) and len(p) >= 3:
+                        pair_rows.append({
+                            "Leg A": str(p[0]),
+                            "Leg B": str(p[1]),
+                            "ρ (Corr)": round(float(p[2]), 3),
+                            "Reason": str(p[3]) if len(p) > 3 else "",
+                        })
+                if pair_rows:
+                    st.dataframe(pd.DataFrame(pair_rows), hide_index=True, use_container_width=True)
+
+    # ---- TAB 4: RIDGE SPLIT EPA & MATCHUP NOTES ----
+    with tab_ridge:
         ridge = qmeta.get("ridge") or {}
         proe_map = qmeta.get("team_proe") or {}
         ds_map = qmeta.get("deep_short") or {}
-        if not ridge:
-            st.info("Ridge ratings populate once 2026 play-by-play data is available prior to the selected week.")
-        else:
-            pw = float(cfg["pass_weight"])
+
+        if ridge:
+            r_rows = []
+            pw = float(cfg.get("pass_weight", 0.72))
             rw = 1.0 - pw
-            rows = []
-            for tm, r in ridge.items():
-                net_epa = pw * (r["pass_off"] + r["pass_def"]) + rw * (r["rush_off"] + r["rush_def"])
-                d_deep, d_short = ds_map.get(tm, (0.0, 0.0))
-                rows.append({
+            for tm, vals in sorted(ridge.items()):
+                po = float(vals.get("pass_off", 0.0))
+                ro = float(vals.get("rush_off", 0.0))
+                pd_ = float(vals.get("pass_def", 0.0))
+                rd_ = float(vals.get("rush_def", 0.0))
+                net = pw * (po + pd_) + rw * (ro + rd_)
+                ds = ds_map.get(tm, (0.0, 0.0))
+                r_rows.append({
                     "Team": tm,
-                    "Net Rating": round(net_epa * 58.0, 1),
-                    "Pass Off": round(r["pass_off"], 3),
-                    "Pass Def": round(r["pass_def"], 3),
-                    "Rush Off": round(r["rush_off"], 3),
-                    "Rush Def": round(r["rush_def"], 3),
+                    "Net EPA": round(net, 3),
+                    "Pass Off": round(po, 3),
+                    "Rush Off": round(ro, 3),
+                    "Pass Def": round(pd_, 3),
+                    "Rush Def": round(rd_, 3),
                     "PROE %": proe_map.get(tm, 0.0),
-                    "Deep Def": d_deep,
+                    "Deep Def": ds[0] if len(ds) > 0 else 0.0,
+                    "Short Def": ds[1] if len(ds) > 1 else 0.0,
                 })
-            df_r = pd.DataFrame(rows).sort_values("Net Rating", ascending=False)
-            st.caption("Simultaneous L2-Regularized EPA/play (garbage time removed, explosive plays dampened). Positive Def = better defense.")
-            st.dataframe(df_r, use_container_width=True, hide_index=True, height=340)
+            df_ridge = pd.DataFrame(r_rows).sort_values("Net EPA", ascending=False)
+            st.dataframe(df_ridge, hide_index=True, use_container_width=True)
+        else:
+            st.info("Enable the Quant Engine to view 32-team Ridge Split EPA ratings.")
+
+        game_notes = qmeta.get("game_notes") or {}
+        if game_notes:
+            st.markdown("**Matchup Quant Adjustments**")
+            g_lookup = {g.get("matchup", f"{g.get('away')} @ {g.get('home')}"): g for g in (bundle or {}).get("games_list", [])}
+            n_rows = []
+            for matchup, note in game_notes.items():
+                g = g_lookup.get(matchup, {})
+                n_rows.append({
+                    "Matchup": matchup,
+                    "Proj Score": f"{g.get('proj_away', '—')} - {g.get('proj_home', '—')}",
+                    "Ridge Δ (Home)": f"{float(note.get('ridge_delta', 0.0)):+.2f}",
+                    "Key-Num Push %": f"{float(note.get('push_pct', 0.0)):.1f}%",
+                    "Travel / Alt": ", ".join(note.get("travel_tags") or []) or "—",
+                })
+            st.dataframe(pd.DataFrame(n_rows), hide_index=True, use_container_width=True)
+
+        vac = qmeta.get("vacated_beneficiaries") or []
+        if vac:
+            st.markdown("**Vacated Target Beneficiaries**")
+            st.dataframe(pd.DataFrame(vac), hide_index=True, use_container_width=True)
