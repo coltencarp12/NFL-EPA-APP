@@ -1,4 +1,6 @@
 import hashlib
+from bisect import bisect_right
+from itertools import accumulate
 import html
 import json
 import math
@@ -8,6 +10,16 @@ import numpy as np
 import streamlit as st
 import streamlit.components.v1 as components
 
+DEFAULT_N_SIMS = 10000
+
+
+def _clamp(v: float, lo: float, hi: float) -> float:
+    return lo if v < lo else (hi if v > hi else v)
+
+
+def _pick_weighted(rng: random.Random, items: list, cum_w: list[float], total_w: float):
+    idx = bisect_right(cum_w, rng.random() * total_w)
+    return items[idx if idx < len(items) else len(items) - 1]
 
 def _clean_html(raw: str) -> str:
     """Strips blank lines and leading indentation so Streamlit never renders HTML as a code block."""
@@ -182,13 +194,13 @@ def _fmt_american(odds: int) -> str:
     return f"+{odds}" if odds > 0 else str(odds)
 
 
-def _line_hit_mask(sim_vals: list, target: float) -> list[int]:
-    """Handles both whole-number alt lines (e.g., 65 -> >= 65) and .5 sportsbook lines (e.g., 64.5 -> > 64.5)."""
+def _line_hit_mask(sim_vals, target: float) -> np.ndarray:
+    """Vectorized hit check for whole-number alt lines (65 -> >= 65) and .5 lines (64.5 -> > 64.5)."""
+    arr = sim_vals if isinstance(sim_vals, np.ndarray) else np.asarray(sim_vals, dtype=np.int16)
     t = float(target)
     if abs(t - round(t)) < 1e-6:
-        return [1 if v >= t else 0 for v in sim_vals]
-    return [1 if v > t else 0 for v in sim_vals]
-
+        return arr >= int(round(t))
+    return arr > t
 
 def _fmt_line_display(target: float, unit_lbl: str, is_td: bool = False) -> str:
     t = float(target)
@@ -569,15 +581,25 @@ def _simulate_single_game(
     opp_of = {away: home, home: away}
 
     eff = {
-        away: float(np.clip(ctx["proj_away"] / 22.0, 0.68, 1.42)),
-        home: float(np.clip(ctx["proj_home"] / 22.0, 0.68, 1.42)),
+        away: _clamp(ctx["proj_away"] / 22.0, 0.68, 1.42),
+        home: _clamp(ctx["proj_home"] / 22.0, 0.68, 1.42),
     }
     prof_by_tm = {
         away: _quant_offense_profile(ctx, "away", eff[away]),
         home: _quant_offense_profile(ctx, "home", eff[home]),
     }
-    wx_pass_pen = 0.045 if ctx["wx_type"] in ("rain", "snow") else (0.025 if ctx["wx_type"] == "wind" else 0.0)
-    wx_yd_mult = 0.92 if ctx["wx_type"] in ("rain", "snow") else (0.96 if ctx["wx_type"] == "wind" else 1.0)
+
+    # Precompute cumulative weights once per team for fast O(log n) sampling
+    cum_weights = {}
+    for tm_ab, u in units.items():
+        rc_cum = list(accumulate(u["rec_weights"]))
+        ru_cum = list(accumulate(u["rush_weights"]))
+        cum_weights[tm_ab] = (rc_cum, rc_cum[-1], ru_cum, ru_cum[-1])
+
+    wx_type = ctx["wx_type"]
+    wx_pass_pen = 0.045 if wx_type in ("rain", "snow") else (0.025 if wx_type == "wind" else 0.0)
+    wx_yd_mult = 0.92 if wx_type in ("rain", "snow") else (0.96 if wx_type == "wind" else 1.0)
+    wx_fg_pen = 0.04 if wx_type != "clear" else 0.0
 
     scores = {away: 0, home: 0}
     q_scores = {away: [0, 0, 0, 0, 0], home: [0, 0, 0, 0, 0]}
@@ -585,14 +607,16 @@ def _simulate_single_game(
 
     def get_st(team_ab: str, p_obj: dict) -> dict:
         pid = p_obj["pid"]
-        if pid not in stats:
-            stats[pid] = {
+        st_row = stats.get(pid)
+        if st_row is None:
+            st_row = {
                 "pid": pid, "team": team_ab, "name": p_obj["name"], "abbr": p_obj["abbr"], "pos": p_obj["pos"],
                 "comp": 0, "att": 0, "pass_yds": 0, "pass_tds": 0, "ints": 0, "sacks": 0,
                 "carries": 0, "rush_yds": 0, "rush_tds": 0,
                 "recs": 0, "targets": 0, "rec_yds": 0, "rec_tds": 0,
             }
-        return stats[pid]
+            stats[pid] = st_row
+        return st_row
 
     for tm_ab, u in units.items():
         get_st(tm_ab, u["qb"])
@@ -603,14 +627,15 @@ def _simulate_single_game(
 
     def add_pts(tm_ab: str, pts: int, q_num: int):
         scores[tm_ab] += pts
-        q_idx = min(4, max(0, q_num - 1))
-        q_scores[tm_ab][q_idx] += pts
+        if record_plays:
+            q_idx = 4 if q_num > 4 else (0 if q_num < 1 else q_num - 1)
+            q_scores[tm_ab][q_idx] += pts
 
     plays: list[dict] = []
     play_id = 0
 
     def to_abs(poss_tm: str, own_yd: int) -> int:
-        y = int(max(0, min(100, own_yd)))
+        y = 0 if own_yd < 0 else (100 if own_yd > 100 else own_yd)
         return y if poss_tm == away else (100 - y)
 
     def snapshot_box() -> dict:
@@ -631,8 +656,6 @@ def _simulate_single_game(
         is_turnover: bool = False, is_score: bool = False, extra: dict | None = None,
     ):
         nonlocal play_id
-        if not record_plays:
-            return
         play_id += 1
         total_sec_rem = max(0, (4 - min(4, qtr)) * 900 + sec_left) if qtr <= 4 else max(0, sec_left)
         home_wp = _live_win_prob(scores[home] - scores[away], total_sec_rem, ctx["model_spread"])
@@ -658,26 +681,28 @@ def _simulate_single_game(
     toss_defers = rng.random() < 0.80
     first_rec = opp_of[toss_winner] if toss_defers else toss_winner
     second_rec = opp_of[first_rec]
-    toss_action = "defers to the 2nd half" if toss_defers else "elects to RECEIVE"
 
-    log_play(
-        1, 900, first_rec, 1, 10, 50, 50, "coin_toss", f"{coin_face} • {toss_winner}", 0,
-        f"COIN TOSS: Lands on {coin_face}. {toss_winner} wins the toss and {toss_action} — {first_rec} will receive the opening kickoff.",
-        primary=away, secondary=home,
-        extra={"coin_face": coin_face, "toss_winner": toss_winner, "toss_choice": "DEFER" if toss_defers else "RECEIVE", "first_rec": first_rec},
-    )
+    if record_plays:
+        toss_action = "defers to the 2nd half" if toss_defers else "elects to RECEIVE"
+        log_play(
+            1, 900, first_rec, 1, 10, 50, 50, "coin_toss", f"{coin_face} • {toss_winner}", 0,
+            f"COIN TOSS: Lands on {coin_face}. {toss_winner} wins the toss and {toss_action} — {first_rec} will receive the opening kickoff.",
+            primary=away, secondary=home,
+            extra={"coin_face": coin_face, "toss_winner": toss_winner, "toss_choice": "DEFER" if toss_defers else "RECEIVE", "first_rec": first_rec},
+        )
 
     def do_kickoff(kicking_tm: str, rec_tm: str, qtr: int, sec_left: int) -> tuple[int, int]:
         if rng.random() < 0.72:
-            ret_own = 30
-            log_play(qtr, sec_left, rec_tm, 1, 10, 0, ret_own, "kickoff", "Touchback", 30,
-                     f"{kicking_tm} kicks off into the end zone — touchback to the {rec_tm} 30.",
-                     primary=units[kicking_tm]["kicker"], secondary=units[rec_tm]["rbs"][-1]["abbr"])
-            return ret_own, max(0, sec_left - 2)
+            if record_plays:
+                log_play(qtr, sec_left, rec_tm, 1, 10, 0, 30, "kickoff", "Touchback", 30,
+                         f"{kicking_tm} kicks off into the end zone — touchback to the {rec_tm} 30.",
+                         primary=units[kicking_tm]["kicker"], secondary=units[rec_tm]["rbs"][-1]["abbr"])
+            return 30, max(0, sec_left - 2)
         ret_own = int(max(16, min(46, rng.gauss(27, 6.5))))
-        log_play(qtr, sec_left, rec_tm, 1, 10, 4, ret_own, "kickoff", f"{ret_own - 4} yd return", ret_own - 4,
-                 f"{kicking_tm} kicks off, {units[rec_tm]['rbs'][-1]['abbr']} returns {ret_own - 4} yards to the {rec_tm} {ret_own}.",
-                 primary=units[kicking_tm]["kicker"], secondary=units[rec_tm]["rbs"][-1]["abbr"])
+        if record_plays:
+            log_play(qtr, sec_left, rec_tm, 1, 10, 4, ret_own, "kickoff", f"{ret_own - 4} yd return", ret_own - 4,
+                     f"{kicking_tm} kicks off, {units[rec_tm]['rbs'][-1]['abbr']} returns {ret_own - 4} yards to the {rec_tm} {ret_own}.",
+                     primary=units[kicking_tm]["kicker"], secondary=units[rec_tm]["rbs"][-1]["abbr"])
         return ret_own, max(0, sec_left - 6)
 
     qtr = 1
@@ -690,6 +715,10 @@ def _simulate_single_game(
     ot_started = False
     max_plays = 190
     loop_count = 0
+
+    _rb_routes = ("screen", "out", "curl")
+    _wr_routes = ("slant", "post", "out", "curl", "corner", "go")
+    _run_lanes = ("left", "middle", "right")
 
     while loop_count < max_plays:
         loop_count += 1
@@ -720,11 +749,12 @@ def _simulate_single_game(
 
         u = units[poss]
         qb = u["qb"]
-        qb_st = get_st(poss, qb)
+        qb_st = stats[qb["pid"]]
         prof = prof_by_tm[poss]
         p_eff = prof["pass_eff"]
         r_eff = prof["rush_eff"]
-        score_diff = scores[poss] - scores[opp_of[poss]]
+        opp_tm = opp_of[poss]
+        score_diff = scores[poss] - scores[opp_tm]
         hurry_up = (qtr in (2, 4, 5) and sec_left <= 150 and score_diff <= 3)
 
         # ---- 4TH DOWN DECISIONS ----
@@ -738,54 +768,58 @@ def _simulate_single_game(
             )
             if not go_for_it:
                 if fg_dist <= 56 and (not need_td_late or score_diff >= -3):
-                    make_p = float(np.clip(0.985 - max(0, fg_dist - 25) * 0.011 - (0.04 if ctx["wx_type"] != "clear" else 0.0), 0.45, 0.99))
+                    make_p = _clamp(0.985 - max(0, fg_dist - 25) * 0.011 - wx_fg_pen, 0.45, 0.99)
                     if rng.random() < make_p:
                         add_pts(poss, 3, qtr)
-                        log_play(qtr, sec_left, poss, 4, togo, own_yd, 100, "fg_good", f"{fg_dist} yd FG GOOD", 0,
-                                 f"FG GOOD: {poss} {fg_dist}-yard field goal splits the uprights! ({away} {scores[away]} – {home} {scores[home]})",
-                                 primary=u["kicker"], is_score=True)
+                        if record_plays:
+                            log_play(qtr, sec_left, poss, 4, togo, own_yd, 100, "fg_good", f"{fg_dist} yd FG GOOD", 0,
+                                     f"FG GOOD: {poss} {fg_dist}-yard field goal splits the uprights! ({away} {scores[away]} – {home} {scores[home]})",
+                                     primary=u["kicker"], is_score=True)
                         sec_left = max(0, sec_left - 5)
                         if qtr == 5 and scores[away] != scores[home]:
                             break
-                        poss = opp_of[poss]
+                        poss = opp_tm
                         own_yd, sec_left = do_kickoff(opp_of[poss], poss, qtr, sec_left)
                         down, togo = 1, 10
                         continue
                     else:
-                        log_play(qtr, sec_left, poss, 4, togo, own_yd, 100, "fg_miss", f"{fg_dist} yd FG MISSED", 0,
-                                 f"FG MISSED: {poss} {fg_dist}-yard attempt drifts wide — turnover on downs.",
-                                 primary=u["kicker"], is_turnover=True)
+                        if record_plays:
+                            log_play(qtr, sec_left, poss, 4, togo, own_yd, 100, "fg_miss", f"{fg_dist} yd FG MISSED", 0,
+                                     f"FG MISSED: {poss} {fg_dist}-yard attempt drifts wide — turnover on downs.",
+                                     primary=u["kicker"], is_turnover=True)
                         sec_left = max(0, sec_left - 5)
-                        poss = opp_of[poss]
+                        poss = opp_tm
                         own_yd = max(20, 100 - own_yd)
                         down, togo = 1, 10
                         continue
                 else:
                     punt_yds = int(max(30, min(62, rng.gauss(46, 6))))
                     land = own_yd + punt_yds
-                    rec_tm = opp_of[poss]
-                    ret_player = units[rec_tm]["rbs"][-1]["abbr"]
                     if land >= 100:
                         opp_own = 20
-                        end_own = 80
-                        land_abs = to_abs(poss, 100)
-                        is_tb = True
-                        desc = f"{poss} punts {100 - own_yd} yards into the end zone — touchback to the {rec_tm} 20."
+                        if record_plays:
+                            ret_player = units[opp_tm]["rbs"][-1]["abbr"]
+                            log_play(
+                                qtr, sec_left, poss, 4, togo, own_yd, 80, "punt", f"{punt_yds} yd punt", punt_yds,
+                                f"{poss} punts {100 - own_yd} yards into the end zone — touchback to the {opp_tm} 20.",
+                                primary=u["punter"], secondary=ret_player,
+                                extra={"land_abs": to_abs(poss, 100), "is_tb": True, "rec_tm": opp_tm},
+                            )
                     else:
                         ret = int(max(0, rng.gauss(6, 5)))
                         opp_own = max(5, min(95, (100 - land) + ret))
-                        end_own = 100 - opp_own
-                        land_abs = to_abs(poss, land)
-                        is_tb = False
-                        ret_txt = f" ({ret_player} returns {ret} yds)" if ret >= 2 else " (fair catch)"
-                        desc = f"{poss} punts {punt_yds} yards to the {_fmt_spot(to_abs(rec_tm, opp_own), away, home)}{ret_txt}."
-                    log_play(
-                        qtr, sec_left, poss, 4, togo, own_yd, end_own, "punt", f"{punt_yds} yd punt", punt_yds,
-                        desc, primary=u["punter"], secondary=ret_player,
-                        extra={"land_abs": land_abs, "is_tb": is_tb, "rec_tm": rec_tm},
-                    )
+                        if record_plays:
+                            ret_player = units[opp_tm]["rbs"][-1]["abbr"]
+                            end_own = 100 - opp_own
+                            ret_txt = f" ({ret_player} returns {ret} yds)" if ret >= 2 else " (fair catch)"
+                            log_play(
+                                qtr, sec_left, poss, 4, togo, own_yd, end_own, "punt", f"{punt_yds} yd punt", punt_yds,
+                                f"{poss} punts {punt_yds} yards to the {_fmt_spot(to_abs(opp_tm, opp_own), away, home)}{ret_txt}.",
+                                primary=u["punter"], secondary=ret_player,
+                                extra={"land_abs": to_abs(poss, land), "is_tb": False, "rec_tm": opp_tm},
+                            )
                     sec_left = max(0, sec_left - 8)
-                    poss = rec_tm; own_yd = opp_own; down, togo = 1, 10
+                    poss = opp_tm; own_yd = opp_own; down, togo = 1, 10
                     continue
 
         # ---- PLAY CALLING ----
@@ -800,61 +834,61 @@ def _simulate_single_game(
             base_pass_rate += 0.12
         elif score_diff >= 10 and qtr == 4:
             base_pass_rate -= 0.20
-        if hurry_up:
-            base_pass_rate = max(base_pass_rate, 0.84)
+        if hurry_up and base_pass_rate < 0.84:
+            base_pass_rate = 0.84
         if own_yd >= 95:
             base_pass_rate -= 0.10
-        is_pass = rng.random() < float(np.clip(base_pass_rate, 0.24, 0.90))
+        is_pass = rng.random() < _clamp(base_pass_rate, 0.24, 0.90)
 
         max_gain = 100 - own_yd
         runoff = rng.randint(13, 21) if hurry_up else rng.randint(29, 40)
+        rc_cum, rc_tot, ru_cum, ru_tot = cum_weights[poss]
 
         if is_pass:
-            sack_p = float(np.clip(0.068 / math.sqrt(p_eff), 0.038, 0.105))
+            sack_p = _clamp(0.068 / math.sqrt(p_eff), 0.038, 0.105)
             if rng.random() < sack_p:
                 loss = rng.randint(4, 10)
                 new_own = max(1, own_yd - loss)
                 qb_st["sacks"] += 1
-                log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "sack", f"SACK -{loss} yds", -loss,
-                         f"SACK: {qb['abbr']} brought down by {opp_of[poss]} pass rush for a loss of {loss} yards.",
-                         primary=qb["abbr"], secondary=f"{opp_of[poss]} DL")
+                if record_plays:
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "sack", f"SACK -{loss} yds", -loss,
+                             f"SACK: {qb['abbr']} brought down by {opp_tm} pass rush for a loss of {loss} yards.",
+                             primary=qb["abbr"], secondary=f"{opp_tm} DL")
                 own_yd = new_own; down += 1; togo += loss
                 sec_left = max(0, sec_left - (18 if hurry_up else rng.randint(28, 36)))
                 if down > 4:
-                    poss = opp_of[poss]; own_yd = 100 - own_yd; down, togo = 1, 10
+                    poss = opp_tm; own_yd = 100 - own_yd; down, togo = 1, 10
                 continue
 
             qb_st["att"] += 1
-            tgt = rng.choices(u["pass_catchers"], weights=u["rec_weights"], k=1)[0]
-            tgt_st = get_st(poss, tgt)
+            tgt = _pick_weighted(rng, u["pass_catchers"], rc_cum, rc_tot)
+            tgt_st = stats[tgt["pid"]]
             tgt_st["targets"] += 1
-            route = (
-                rng.choice(["screen", "out", "curl"])
-                if tgt["pos"] == "RB"
-                else rng.choice(["slant", "post", "out", "curl", "corner", "go"])
-            )
+            tgt_pos = tgt["pos"]
+            route = rng.choice(_rb_routes if tgt_pos == "RB" else _wr_routes)
 
-            int_p = float(np.clip((qb["ints"] / max(24.0, qb["att"])) * (1.05 / p_eff), 0.010, 0.042))
+            int_p = _clamp((qb["ints"] / max(24.0, qb["att"])) * (1.05 / p_eff), 0.010, 0.042)
             if rng.random() < int_p:
                 qb_st["ints"] += 1
                 air = min(max_gain, rng.randint(6, 26))
                 pick_own = min(99, own_yd + air)
                 ret = rng.randint(4, 22)
                 opp_own = min(96, max(5, (100 - pick_own) + ret))
-                log_play(qtr, sec_left, poss, down, togo, own_yd, 100 - opp_own, "int", "INTERCEPTED", 0,
-                         f"INTERCEPTION: {qb['abbr']} pass intended for {tgt['abbr']} is picked off by {opp_of[poss]} ({ret} yd return).",
-                         primary=qb["abbr"], secondary=f"{opp_of[poss]} DB", route=route, air_yds=air, is_turnover=True)
+                if record_plays:
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, 100 - opp_own, "int", "INTERCEPTED", 0,
+                             f"INTERCEPTION: {qb['abbr']} pass intended for {tgt['abbr']} is picked off by {opp_tm} ({ret} yd return).",
+                             primary=qb["abbr"], secondary=f"{opp_tm} DB", route=route, air_yds=air, is_turnover=True)
                 sec_left = max(0, sec_left - 10)
-                poss = opp_of[poss]; own_yd = opp_own; down, togo = 1, 10
+                poss = opp_tm; own_yd = opp_own; down, togo = 1, 10
                 continue
 
-            pos_comp_adj = 0.06 if tgt["pos"] == "RB" else (0.02 if tgt["pos"] == "TE" else -0.01)
-            base_comp = float(np.clip((qb["comp"] / max(18.0, qb["att"])) * (0.94 + 0.08 * p_eff) + pos_comp_adj - wx_pass_pen, 0.48, 0.80))
+            pos_comp_adj = 0.06 if tgt_pos == "RB" else (0.02 if tgt_pos == "TE" else -0.01)
+            base_comp = _clamp((qb["comp"] / max(18.0, qb["att"])) * (0.94 + 0.08 * p_eff) + pos_comp_adj - wx_pass_pen, 0.48, 0.80)
             if own_yd >= 90:
                 base_comp -= 0.09
             if rng.random() < base_comp:
-                tgt_ypc = float(tgt.get("ypc", 8.0 if tgt["pos"] == "RB" else 11.8)) * (0.93 + 0.07 * p_eff) * wx_yd_mult
-                if tgt["pos"] == "RB":
+                tgt_ypc = float(tgt.get("ypc", 8.0 if tgt_pos == "RB" else 11.8)) * (0.93 + 0.07 * p_eff) * wx_yd_mult
+                if tgt_pos == "RB":
                     raw_yds = rng.expovariate(1.0 / max(3.8, tgt_ypc - 1.2)) + rng.uniform(-1.0, 2.0)
                     if rng.random() < 0.025 * p_eff:
                         raw_yds += rng.uniform(8.0, 20.0)
@@ -863,11 +897,8 @@ def _simulate_single_game(
                     if rng.random() < 0.06 * p_eff:
                         raw_yds += rng.uniform(12.0, 30.0)
                 gain = int(max(1, min(max_gain, round(raw_yds))))
-                air = (
-                    int(max(1, min(gain, round(gain * rng.uniform(0.15, 0.45)))))
-                    if tgt["pos"] == "RB"
-                    else int(max(1, min(gain, round(gain * rng.uniform(0.45, 0.85)))))
-                )
+                air_u = rng.uniform(0.15, 0.45) if tgt_pos == "RB" else rng.uniform(0.45, 0.85)
+                air = int(max(1, min(gain, round(gain * air_u))))
 
                 qb_st["comp"] += 1; qb_st["pass_yds"] += gain
                 tgt_st["recs"] += 1; tgt_st["rec_yds"] += gain
@@ -877,22 +908,24 @@ def _simulate_single_game(
                     qb_st["pass_tds"] += 1; tgt_st["rec_tds"] += 1
                     xp_good = rng.random() < 0.945
                     add_pts(poss, 7 if xp_good else 6, qtr)
-                    log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "pass", f"TD +{gain} yds", gain,
-                             f"TOUCHDOWN {poss}: {qb['abbr']} connects with {tgt['abbr']} for {gain} yards! ({away} {scores[away]} – {home} {scores[home]})",
-                             primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air, is_td=True, is_score=True)
+                    if record_plays:
+                        log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "pass", f"TD +{gain} yds", gain,
+                                 f"TOUCHDOWN {poss}: {qb['abbr']} connects with {tgt['abbr']} for {gain} yards! ({away} {scores[away]} – {home} {scores[home]})",
+                                 primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air, is_td=True, is_score=True)
                     sec_left = max(0, sec_left - 8)
                     if qtr == 5 and scores[away] != scores[home]:
                         break
-                    poss = opp_of[poss]
+                    poss = opp_tm
                     own_yd, sec_left = do_kickoff(opp_of[poss], poss, qtr, sec_left)
                     down, togo = 1, 10
                     continue
                 else:
-                    first_txt = " — FIRST DOWN" if gain >= togo else ""
-                    log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "pass", f"+{gain} yds", gain,
-                             f"{qb['abbr']} pass complete to {tgt['abbr']} for {gain} yards{first_txt}.",
-                             primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air,
-                             extra={"fd": bool(gain >= togo)})
+                    if record_plays:
+                        first_txt = " — FIRST DOWN" if gain >= togo else ""
+                        log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "pass", f"+{gain} yds", gain,
+                                 f"{qb['abbr']} pass complete to {tgt['abbr']} for {gain} yards{first_txt}.",
+                                 primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air,
+                                 extra={"fd": bool(gain >= togo)})
                     own_yd = new_own
                     if gain >= togo:
                         down, togo = 1, min(10, 100 - own_yd)
@@ -900,57 +933,61 @@ def _simulate_single_game(
                         down += 1; togo -= gain
                     sec_left = max(0, sec_left - runoff)
             else:
-                air = min(max_gain, rng.randint(2, 10) if tgt["pos"] == "RB" else rng.randint(5, 22))
-                log_play(qtr, sec_left, poss, down, togo, own_yd, own_yd, "inc", "Incomplete", 0,
-                         f"{qb['abbr']} pass incomplete intended for {tgt['abbr']}.",
-                         primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air)
+                air = min(max_gain, rng.randint(2, 10) if tgt_pos == "RB" else rng.randint(5, 22))
+                if record_plays:
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, own_yd, "inc", "Incomplete", 0,
+                             f"{qb['abbr']} pass incomplete intended for {tgt['abbr']}.",
+                             primary=qb["abbr"], secondary=tgt["abbr"], route=route, air_yds=air)
                 down += 1; sec_left = max(0, sec_left - rng.randint(5, 8))
         else:
-            runner = rng.choices(u["rushers"], weights=u["rush_weights"], k=1)[0]
-            r_st = get_st(poss, runner)
+            runner = _pick_weighted(rng, u["rushers"], ru_cum, ru_tot)
+            r_st = stats[runner["pid"]]
             r_st["carries"] += 1
 
             if rng.random() < 0.009:
                 f_gain = rng.randint(0, min(5, max_gain))
                 f_own = min(98, own_yd + f_gain)
-                log_play(qtr, sec_left, poss, down, togo, own_yd, f_own, "fumble", "FUMBLE LOST", f_gain,
-                         f"FUMBLE: {runner['abbr']} loses the football and {opp_of[poss]} recovers.",
-                         primary=qb["abbr"], secondary=runner["abbr"], is_turnover=True)
+                if record_plays:
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, f_own, "fumble", "FUMBLE LOST", f_gain,
+                             f"FUMBLE: {runner['abbr']} loses the football and {opp_tm} recovers.",
+                             primary=qb["abbr"], secondary=runner["abbr"], is_turnover=True)
                 sec_left = max(0, sec_left - 10)
-                poss = opp_of[poss]; own_yd = 100 - f_own; down, togo = 1, 10
+                poss = opp_tm; own_yd = 100 - f_own; down, togo = 1, 10
                 continue
 
             base_ypc = (runner["rush_yds"] / max(3.0, runner["carries"])) if runner["carries"] >= 2 else 4.3
-            base_ypc = float(np.clip(base_ypc, 3.2, 6.2)) * (0.93 + 0.07 * r_eff)
+            base_ypc = _clamp(base_ypc, 3.2, 6.2) * (0.93 + 0.07 * r_eff)
             raw_r = rng.expovariate(1.0 / max(2.8, base_ypc)) + rng.uniform(-1.5, 1.2)
             if rng.random() < 0.05 * r_eff:
                 raw_r += rng.uniform(10.0, 26.0)
             gain = int(max(-3, min(max_gain, round(raw_r))))
             r_st["rush_yds"] += gain
             new_own = max(1, own_yd + gain)
-            lane = "scramble" if runner["pos"] == "QB" else rng.choice(["left", "middle", "right"])
+            lane = "scramble" if runner["pos"] == "QB" else rng.choice(_run_lanes)
 
             if new_own >= 100:
                 r_st["rush_tds"] += 1
                 xp_good = rng.random() < 0.945
                 add_pts(poss, 7 if xp_good else 6, qtr)
-                log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "run", f"TD +{gain} yds", gain,
-                         f"TOUCHDOWN {poss}: {runner['abbr']} powers in from {gain} yards out! ({away} {scores[away]} – {home} {scores[home]})",
-                         primary=qb["abbr"], secondary=runner["abbr"], route=lane, is_td=True, is_score=True)
+                if record_plays:
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, 100, "run", f"TD +{gain} yds", gain,
+                             f"TOUCHDOWN {poss}: {runner['abbr']} powers in from {gain} yards out! ({away} {scores[away]} – {home} {scores[home]})",
+                             primary=qb["abbr"], secondary=runner["abbr"], route=lane, is_td=True, is_score=True)
                 sec_left = max(0, sec_left - 7)
                 if qtr == 5 and scores[away] != scores[home]:
                     break
-                poss = opp_of[poss]
+                poss = opp_tm
                 own_yd, sec_left = do_kickoff(opp_of[poss], poss, qtr, sec_left)
                 down, togo = 1, 10
                 continue
             else:
-                verb = "scrambles" if runner["pos"] == "QB" else f"rushes {lane}"
-                first_txt = " — FIRST DOWN" if gain >= togo else ""
-                log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "run", f"{gain:+d} yds", gain,
-                         f"{runner['abbr']} {verb} for {gain} yards{first_txt}.",
-                         primary=qb["abbr"], secondary=runner["abbr"], route=lane,
-                         extra={"fd": bool(gain >= togo)})
+                if record_plays:
+                    verb = "scrambles" if runner["pos"] == "QB" else f"rushes {lane}"
+                    first_txt = " — FIRST DOWN" if gain >= togo else ""
+                    log_play(qtr, sec_left, poss, down, togo, own_yd, new_own, "run", f"{gain:+d} yds", gain,
+                             f"{runner['abbr']} {verb} for {gain} yards{first_txt}.",
+                             primary=qb["abbr"], secondary=runner["abbr"], route=lane,
+                             extra={"fd": bool(gain >= togo)})
                 own_yd = new_own
                 if gain >= togo:
                     down, togo = 1, min(10, 100 - own_yd)
@@ -959,7 +996,7 @@ def _simulate_single_game(
                 sec_left = max(0, sec_left - (runoff + 4))
 
         if down > 4:
-            poss = opp_of[poss]
+            poss = opp_tm
             own_yd = max(1, min(99, 100 - own_yd))
             down, togo = 1, 10
 
@@ -2424,7 +2461,7 @@ function drawCoinToss(pl, t) {
   ctx.strokeStyle = "#FACC15"; ctx.lineWidth = 2.2; ctx.stroke();
 
   ctx.fillStyle = "#FACC15"; ctx.font = "900 14px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText("4TH & EDGE PRE-GAME COIN TOSS • 1,000-GAME SIM", cx, 78);
+  ctx.fillText(`4TH & EDGE PRE-GAME COIN TOSS • ${(SIM.n_sims || 10000).toLocaleString()}-GAME SIM`, cx, 78);
 
   if (t < 0.62) {
     ctx.fillStyle = "#F8FAFC"; ctx.font = "900 24px sans-serif";
@@ -2483,7 +2520,7 @@ function drawFinalBoxOverlay(pl, t) {
   ctx.fillStyle = "#111C2F";
   drawRoundRect(cx + 2, cy + 2, cardW - 4, 48, 16); ctx.fill();
   ctx.fillStyle = "#00E676"; ctx.font = "900 15px sans-serif"; ctx.textAlign = "center";
-  ctx.fillText("FINAL BOX SCORE — 4TH & EDGE AVERAGE GAME (1,000 SIMS)", W / 2, cy + 31);
+  ctx.fillText(`FINAL BOX SCORE — 4TH & EDGE AVERAGE GAME (${(SIM.n_sims || 10000).toLocaleString()} SIMS)`, W / 2, cy + 31);
 
   const scY = cy + 98;
   drawTeamShieldCanvas(cx + 96, scY - 2, 58, AWAY);
@@ -3226,8 +3263,8 @@ def _render_all_sim_props_explorer(suite: dict, ctx: dict, team_meta: dict):
     for pid, pinfo in roster_objs.items():
         if pinfo["pos"] not in allowed_pos:
             continue
-        vals = dist_map.get(f"{pid}|{stat_key}", [])
-        if not vals:
+        vals = dist_map.get(f"{pid}|{stat_key}")
+        if vals is None or len(vals) == 0:
             continue
         sim_avg = float(np.mean(vals))
         if not is_td and stat_key != "ints" and sim_avg < 0.4:
@@ -3247,7 +3284,7 @@ def _render_all_sim_props_explorer(suite: dict, ctx: dict, team_meta: dict):
             cur_line = max(0.5, math.floor(sim_avg) + 0.5)
 
         mask = _line_hit_mask(vals, cur_line)
-        hit_cnt = int(sum(mask))
+        hit_cnt = int(np.count_nonzero(mask))
         miss_cnt = n_sims - hit_cnt
         hit_pct = 100.0 * hit_cnt / max(1, n_sims)
         fair_ov = _fmt_american(_prob_to_american(hit_cnt / max(1, n_sims)))
@@ -3415,7 +3452,7 @@ def render_game_sim_view(
                 box-shadow: 0 8px 24px rgba(0,0,0,0.42);
             ">
                 <div style="text-align:center; font-family:'Barlow Condensed','Inter',sans-serif; font-size:0.86rem; font-weight:900; letter-spacing:0.10em; color:#00E676; text-transform:uppercase;">
-                    4TH &amp; EDGE GAME SIMULATOR • 1,000-GAME ENGINE
+                    4TH &amp; EDGE GAME SIMULATOR • {DEFAULT_N_SIMS:,}-GAME ENGINE
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:10px;">
                     <div style="display:flex; align-items:center; gap:10px;">
@@ -3537,7 +3574,7 @@ def render_game_sim_view(
                         {html.escape(away_info['name'])} at {html.escape(home_info['name'])}
                     </div>
                     <div style="font-size:0.86rem; color:#CBD5E1; max-width:500px; margin:6px auto 0 auto; line-height:1.45;">
-                        Tap below to simulate this game <b>1,000 times</b>, watch the animated play-by-play field, build custom parlays, and check every player's hit rate.
+                        Tap below to simulate this game <b>{DEFAULT_N_SIMS:,} times</b>, watch the animated play-by-play field, build custom parlays, and check every player's hit rate.
                     </div>
                 </div>
                 """
@@ -3545,7 +3582,7 @@ def render_game_sim_view(
             unsafe_allow_html=True,
         )
         st.button(
-            f"Kickoff 1,000-Game Simulation ({away_info['abbr']} @ {home_info['abbr']})",
+            f"Kickoff {DEFAULT_N_SIMS:,}-Game Simulation ({away_info['abbr']} @ {home_info['abbr']})",
             icon=":material/play_arrow:",
             key=f"sim_kickoff_go_{game_obj['matchup']}",
             type="primary",
@@ -3573,13 +3610,13 @@ def render_game_sim_view(
     )
     stable_seed = 2026 + (int(hashlib.md5(seed_key.encode("utf-8")).hexdigest()[:8], 16) % 90000)
 
-    with st.spinner(f"Simulating {away_info['name']} at {home_info['name']} 1,000 times..."):
+    with st.spinner(f"Simulating {away_info['name']} at {home_info['name']} {DEFAULT_N_SIMS:,} times..."):
         suite = run_consensus_sim_suite(
             json.dumps(ctx, sort_keys=True),
             json.dumps(away_unit, sort_keys=True),
             json.dumps(home_unit, sort_keys=True),
             json.dumps(all_props, sort_keys=True),
-            n_sims=1000,
+            n_sims=DEFAULT_N_SIMS,
             base_seed=stable_seed,
         )
 
@@ -3597,6 +3634,7 @@ def render_game_sim_view(
         "plays": true_sim["plays"],
         "player_meta": player_meta,
         "final_summary": suite["final_summary"],
+        "n_sims": int(suite["n_sims"]),
     }
     safe_json = json.dumps(payload).replace("</", "<\\/")
     rendered_html = _SIM_HTML_TEMPLATE.replace("__SIM_DATA__", safe_json)
