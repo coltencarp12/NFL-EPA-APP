@@ -8,218 +8,134 @@ def _clean_html(raw: str) -> str:
 
 
 # ==============================================================================
-# 1. COMPLETE PLAIN-ENGLISH DICTIONARY (EVERY TERM, QUANT METRIC & BADGE)
+# 1. COMPLETE PLAIN-ENGLISH DICTIONARY (EMOJI-FREE)
 # ==============================================================================
 GLOSSARY_ENTRIES = [
-    # --- BETTING, PERCENTAGES & ODDS ---
     {
         "term": "Win Chance % (Button Percentage)",
         "category": "Betting & Odds",
         "plain": "How often 4th & Edge expects this pick to win if the game were played 100 times.",
-        "why": "A button showing (62%) is NOT a guarantee—it means the model expects the pick to hit 62 times and miss 38 times out of 100.",
-        "example": "Over 64.5 Rec Yds (63%) means the receiver clears 64.5 yards about 63 out of 100 times.",
+        "why": "A button showing (62%) is not a guarantee — it means the model expects the pick to hit 62 times and miss 38 times out of 100.",
+        "example": "Over 64.5 Rec Yds (63%) means the receiver clears 64.5 yards roughly 63 out of 100 times.",
     },
     {
         "term": "Vegas Implied % (Break-Even %)",
         "category": "Betting & Odds",
-        "plain": "How often you MUST win at the sportsbook's price just to break even.",
-        "why": "Sportsbooks charge a built-in fee (vig). Standard -110 odds require winning 52.4% of the time just to break even, not 50%.",
-        "example": "-110 = 52.4% break-even • -115 = 53.5% • -150 = 60.0% • +100 = 50.0% • +150 = 40.0%.",
+        "plain": "How often you must win at the sportsbook's price just to break even.",
+        "why": "Sportsbooks charge a built-in fee (vig). Standard -110 odds require winning 52.4% of the time to break even, not 50%.",
+        "example": "-110 = 52.4% break-even | -115 = 53.5% | -150 = 60.0% | +100 = 50.0% | +150 = 40.0%.",
     },
     {
         "term": "Edge % (Deal vs. Vegas)",
         "category": "Betting & Odds",
         "plain": "The gap between 4th & Edge's Win Chance and the sportsbook's Break-Even %.",
-        "why": "This is how you spot a good deal. Positive Edge means 4th & Edge thinks a pick is more likely to hit than what FanDuel or DraftKings is charging.",
-        "example": "4th & Edge says 60%, DraftKings -115 implies 53.5% → Your Edge is +6.5% over the sportsbook.",
+        "why": "Positive Edge means 4th & Edge thinks a pick is more likely to hit than what your sportsbook is pricing in.",
+        "example": "Model says 60%, sportsbook -115 implies 53.5% -> Your Edge is +6.5%.",
     },
     {
         "term": "+EV (Expected Value)",
         "category": "Betting & Odds",
-        "plain": "Your expected average profit per $100 bet if you placed that exact bet many times.",
-        "why": "Even an underdog (+300) is a smart bet if it wins more often than its payout implies. Stacking +EV picks is how sharp bettors win long-term.",
-        "example": "+8.5% EV means over a large sample of similar bets, you'd average about $8.50 profit per $100 risked.",
+        "plain": "Your expected average profit per $100 bet over a large number of similar bets.",
+        "why": "Even an underdog (+300) is a smart play if it wins more often than its payout implies.",
+        "example": "+8.5% EV means averaging roughly $8.50 in long-term profit per $100 risked.",
     },
     {
         "term": "Fair Odds (True Price)",
         "category": "Betting & Odds",
-        "plain": "The exact odds 4th & Edge thinks a bet SHOULD pay if sportsbooks took zero cut.",
-        "why": "Compare Fair Odds directly to FanDuel/DraftKings. If Fair Odds are -140 and the book gives you -110, you're getting a bargain.",
-        "example": "A 60% Win Chance equals -150 Fair Odds. Getting that bet at -115 is great value.",
+        "plain": "The exact odds 4th & Edge thinks a bet should pay with zero sportsbook fee.",
+        "why": "If Fair Odds are -140 and your sportsbook gives you -110, you are getting a bargain.",
+        "example": "A 60% Win Chance equals -150 Fair Odds.",
     },
     {
         "term": "Moneyline (ML), Spread (ATS) & Total (O/U)",
         "category": "Betting & Odds",
-        "plain": "The three main game bets: who wins (ML), by how many points (Spread), and combined points scored (Over/Under).",
-        "why": "Favorites (-3.5) must win by 4+. Underdogs (+3.5) win the bet if they win OR lose by 3 or fewer. Over/Under adds both teams' scores together.",
-        "example": "A 24–21 final (45 pts) cashes Over 44.5, and a +3.5 underdog covers even in a 3-point loss.",
-    },
-    {
-        "term": "Match FanDuel / DraftKings Slider",
-        "category": "Betting & Odds",
-        "plain": "A slider on every player prop so you can match the exact live line on your sportsbook app.",
-        "why": "Prop lines shift all week. Dragging the slider immediately recalculates the Win %, updates the Last-5 bar chart, and syncs your Bet Slip and Parlays.",
-        "example": "App shows 62.5 Rec Yds, FanDuel shows 66.5 → slide to 66.5 for the true Over/Under %.",
+        "plain": "Who wins outright (ML), winning margin handicap (Spread), and combined points by both teams (Over/Under).",
+        "why": "Favorites (-3.5) must win by 4+. Underdogs (+3.5) cover if they win OR lose by 3 or fewer.",
+        "example": "A 24-21 final (45 pts) cashes Over 44.5 and covers +3.5 for the underdog.",
     },
     {
         "term": "Smart Bet Size (Quarter-Kelly)",
         "category": "Betting & Odds",
-        "plain": "A math rule that suggests how many dollars of your budget to risk based on how big your Edge is.",
-        "why": "Protects your budget from cold Sundays—it bets slightly more on big edges and tells you to pass ($0) when a sportsbook underpays.",
-        "example": "With a $250 budget, a +4% edge might suggest $6.50, while a bad-value parlay suggests $0.",
-    },
-
-    # --- SIMULATOR & PARLAYS ---
-    {
-        "term": "1,000-Run True Consensus Sim (🎮 Sim)",
-        "category": "Sim & Parlays",
-        "plain": "Plays the entire NFL matchup snap-by-snap 1,000 times, then animates the single game that best matches the average of all 1,000 runs.",
-        "why": "No sim can predict a fluke fumble, so the 1,000-run probabilities (Win %, Cover %, Over %, Prop Hit %) are the real superpower—the animated field shows the most realistic game script.",
-        "example": "If Ja'Marr Chase clears 80 yards in 650 of 1,000 runs, the sim gives him a 65% chance to clear 80+.",
+        "plain": "A formula suggesting how much of your budget to risk based on how big your Edge is.",
+        "why": "Protects your budget on cold Sundays — risks slightly more on big edges and suggests $0 when a book underpays.",
+        "example": "On a $250 budget, a +4% edge might suggest $6.50, while a negative-edge ticket suggests $0.",
     },
     {
-        "term": "Parlay Tiers (Safe • Balanced • Longshot)",
+        "term": "1,000-Game Consensus Sim",
         "category": "Sim & Parlays",
-        "plain": "Three auto-built ticket styles grouped by risk and payout size.",
-        "why": "🛡️ Safe (+100 to +300) focuses on winning often; ⚖️ Balanced (+301 to +1,000) balances safety and payout; 🚀 Longshot (+1,000+) shoots for a big jackpot.",
-        "example": "Inside Safe Picks, choose 'Most Likely to Hit', 'Best Deal vs. Vegas', or 'Players Only' depending on how you like to bet.",
+        "plain": "Plays the matchup snap-by-snap 1,000 times, then animates the single game closest to the average of all 1,000 runs.",
+        "why": "The 1,000-run probabilities (Win %, Cover %, Prop Hit %) are the real engine; the animated field shows the most realistic average script.",
+        "example": "Clearing 80 yards in 650 of 1,000 runs gives a 65% hit rate.",
     },
     {
         "term": "SGP Correlation & Gaussian Copula",
         "category": "Sim & Parlays",
         "plain": "Measures whether picks in the same game help each other win (positive) or fight each other (negative).",
-        "why": "Basic calculators treat every leg like separate coin flips. In football, if a QB throws for 300 yards, his WR1 is way more likely to smash his yards too. The Copula prices that teamwork accurately.",
-        "example": "Positive: Joe Burrow Over Pass Yds + Ja'Marr Chase Over Rec Yds. Negative: Star RB Over Rush Yds + His Team Losing Big.",
+        "why": "If a QB throws for 300 yards, his WR1 is much more likely to hit his yards too. The Copula prices that teamwork accurately.",
+        "example": "Positive: QB Over Pass Yds + WR1 Over Rec Yds. Negative: RB Over Rush Yds + Team Losing Big.",
     },
-    {
-        "term": "FanDuel Safe Mode (SGP Rules)",
-        "category": "Sim & Parlays",
-        "plain": "Automatically avoids pairing stats that FanDuel won't let you combine in the same Same-Game Parlay (like Carries, Completions, Pass Attempts, or INTs).",
-        "why": "Saves you from building a great parlay here only to find FanDuel rejects the combo when you try to place it.",
-        "example": "Keeps restricted markets isolated to 1 leg per game while leaving Yards, Receptions, and TDs free to stack.",
-    },
-
-    # --- QUANT ENGINE & LAB (UNDER THE HOOD) ---
     {
         "term": "Ridge Split Pass / Rush EPA",
         "category": "Lab & Quant Math",
-        "plain": "Grades all 32 teams at the same time—separating passing from rushing on offense and defense—while automatically adjusting for opponent strength.",
-        "why": "Stops a team that beat up on weak defenses from looking elite, and shows whether a team's strength is through the air or on the ground.",
-        "example": "Passing EPA usually predicts future NFL wins better than rushing EPA, so the engine weights passing higher (~72–88%).",
+        "plain": "Grades all 32 teams at once — separating passing from rushing on offense and defense — adjusted for schedule strength.",
+        "why": "Stops a team that beat up on weak defenses from looking elite, and weights passing efficiency appropriately.",
+        "example": "Passing EPA predicts future NFL wins more strongly than rushing EPA.",
     },
     {
-        "term": "Exponential Time-Decay",
+        "term": "Log-Loss & Brier Score (Auto-Optimizer)",
         "category": "Lab & Quant Math",
-        "plain": "Gives recent games more weight than games played two months ago.",
-        "why": "NFL teams evolve all season—rookies break out, schemes click, and injuries pile up. Last week matters more than Week 1.",
-        "example": "A team that started 1–3 but has dominated its last 4 games gets properly credited for its current form.",
+        "plain": "Report-card grades measuring how honest a model's probabilities are on past games (lower is better).",
+        "why": "A coin flip scores 0.693; sharp closing lines sit around 0.58-0.60. Running the Auto-Optimizer in the Lab dials in the sharpest weights for the current season without peeking ahead.",
+        "example": "Tap Lab -> Auto-Optimize Weights -> Apply Optimal Settings to tune the live model.",
+    },
+    {
+        "term": "Market Shrinkage (Anchor)",
+        "category": "Lab & Quant Math",
+        "plain": "Blends 4th & Edge's raw math with sportsbook lines to filter out blind spots.",
+        "why": "Vegas lines absorb huge amounts of sharp injury and matchup info; blending keeps projections grounded.",
+        "example": "At 0.25 shrinkage, the final probability blends 75% model math with 25% market consensus.",
     },
     {
         "term": "NFL Key Numbers (3, 7, 10, 14)",
         "category": "Lab & Quant Math",
-        "plain": "Football scores land on 3, 7, 10, and 14 far more often than 2, 5, or 8 because of field goals and touchdowns.",
-        "why": "Instead of using a generic smooth bell curve, 4th & Edge prices point spreads around exact NFL scoring clusters so a -2.5 vs. -3.5 spread is valued accurately.",
-        "example": "Moving across the key number 3 is worth way more in win probability than moving from 5 to 6.",
-    },
-    {
-        "term": "Market Shrinkage (Respecting Vegas)",
-        "category": "Lab & Quant Math",
-        "plain": "Blends 4th & Edge's raw math with the sportsbook's line to filter out blind spots.",
-        "why": "Vegas lines absorb millions of dollars of sharp information (including subtle injury news). Blending keeps our model sharp without getting fooled by noise.",
-        "example": "At 0.25 shrinkage, the final probability is 75% model math + 25% Vegas consensus.",
-    },
-    {
-        "term": "Log-Loss & Brier Score (Optimizer)",
-        "category": "Lab & Quant Math",
-        "plain": "Two report-card grades that measure how honest a model's probabilities are on past games (lower is always better).",
-        "why": "If a model says a team has a 90% chance to win and they lose, Log-Loss penalizes that overconfidence heavily. A coin flip scores 0.693; sharp Vegas closing lines sit around 0.58–0.60.",
-        "example": "Clicking Auto-Optimize in the Lab tests settings on past weeks without peeking ahead to find the lowest Log-Loss.",
-    },
-    {
-        "term": "Calibration Temperature (T)",
-        "category": "Lab & Quant Math",
-        "plain": "A fine-tuning dial that keeps win probabilities honest—neither too cocky nor too timid.",
-        "why": "Values above 1.00 tone down extreme 90% predictions; values below 1.00 sharpen probabilities that are too close to 50/50.",
-        "example": "Optimized automatically by the Log-Loss Optimizer so a '70% pick' actually wins right around 70% of the time.",
-    },
-    {
-        "term": "Gamma & Negative Binomial Prop Curves",
-        "category": "Lab & Quant Math",
-        "plain": "Special 'football-shaped' probability curves built specifically for player yards (Gamma) and catches/TDs (Negative Binomial).",
-        "why": "A receiver can't get -40 yards, and catches come in choppy whole numbers with boom-or-bust spikes. These curves fit real NFL player box scores much better than bell curves.",
-        "example": "Accurately captures why a deep-threat WR can have 15 yards one week and 130 yards the next.",
-    },
-    {
-        "term": "Vacated Target Redistribution",
-        "category": "Lab & Quant Math",
-        "plain": "When you hide or rule out an injured receiver, the engine automatically passes their missing targets along to healthy teammates.",
-        "why": "If a WR1 sits out, the QB doesn't just throw 10 fewer passes—the WR2 and TE1 immediately get more opportunities.",
-        "example": "Hiding a team's WR1 boosts the remaining healthy WRs and TEs on that roster.",
-    },
-
-    # --- TEAM, PLAYER & GAME-DAY STATS ---
-    {
-        "term": "EPA (Expected Points Added) & Success Rate",
-        "category": "Team & Player Stats",
-        "plain": "EPA measures how much each play actually helps a team score; Success Rate tracks how often plays stay 'on schedule.'",
-        "why": "Way smarter than raw yards: a 4-yard run on 3rd-and-3 is huge (+EPA), while a 6-yard gain on 3rd-and-12 barely helps (-EPA).",
-        "example": "+0.15 EPA/play is an elite offense; -0.10 EPA/play is a struggling unit.",
+        "plain": "NFL margins cluster heavily around 3, 7, 10, and 14 because of field goals and touchdowns.",
+        "why": "Spreads are priced around exact NFL scoring clusters rather than a generic bell curve.",
+        "example": "Crossing the number 3 changes win probability far more than moving from 5 to 6.",
     },
     {
         "term": "PROE (Pass Rate Over Expected)",
         "category": "Team & Player Stats",
-        "plain": "Measures how often a coach calls pass plays compared to the average NFL team in the exact same down-and-distance situation.",
-        "why": "Pass-heavy coaches boost QB and WR volume AND drive play-calling inside the 1,000-run Game Sim.",
-        "example": "+5.0% PROE means the coach throws 5% more often than average even when the score is tied.",
+        "plain": "How often a coach calls pass plays compared to the NFL average in the same down-and-distance.",
+        "why": "Pass-heavy coaches boost QB/WR volume and drive play-calling inside the 1,000-run Game Sim.",
+        "example": "+5.0% PROE means the offense throws 5% more often than league average in neutral situations.",
     },
     {
-        "term": "Garbage-Time Filter",
+        "term": "Special Teams (ST) & Field Position",
         "category": "Team & Player Stats",
-        "plain": "Ignores meaningless late-game stats when a game is already a blowout.",
-        "why": "Stops empty 'prevent defense' yards in a 28-point blowout from making a bad offense look good.",
-        "example": "Filters out kneels, spikes, and 4th-quarter plays where the outcome is already decided.",
+        "plain": "Points gained or lost on kickoffs, punts, returns, and field goals.",
+        "why": "Hidden yards from great punting and reliable kickers quietly swing close NFL spreads by 1-2 points.",
+        "example": "ST +1.2 means one team's kicking/punting unit adds roughly 1.2 points of spread value.",
     },
     {
         "term": "Trenches (O-Line vs. D-Line Pressure)",
         "category": "Team & Player Stats",
-        "plain": "Compares how well an offensive line blocks against how often the opposing defensive line pressures the QB.",
-        "why": "A shaky offensive line facing an elite pass rush drags down both team scoring and QB passing yards.",
-        "example": "High pressure mismatches automatically show up in the Game Center point breakdown.",
+        "plain": "Compares how well an offensive line protects the QB against how often the opposing defensive line generates pressure.",
+        "why": "A shaky offensive line facing an elite pass rush lowers scoring and passing projections.",
+        "example": "A +1.5 Trench edge means a clear pass-rush or blocking advantage.",
     },
     {
-        "term": "Turnover Luck Regression",
+        "term": "Neutral Pace (Tempo)",
         "category": "Team & Player Stats",
-        "plain": "Dials back teams riding lucky fumble bounces or fluke interception streaks.",
-        "why": "Fumble recoveries are nearly 50/50 over time. Teams living off crazy turnover luck usually cool off; unlucky teams bounce back.",
-        "example": "A team recovering 85% of loose fumbles gets trimmed slightly toward reality.",
+        "plain": "How fast teams snap the ball when the score is close.",
+        "why": "Two fast-paced offenses run more total plays, pushing the projected Game Total upward.",
+        "example": "Pace +0.7 TOT means the combined tempo adds 0.7 points to the projected game total.",
     },
     {
-        "term": "Next Gen Stats (CPOE, Separation, RYOE)",
+        "term": "Turnover Luck Regression (TO Luck)",
         "category": "Team & Player Stats",
-        "plain": "Player-tracking stats: QB accuracy on hard throws (CPOE), how open WRs get (Separation), and extra yards RBs create on their own (RYOE).",
-        "why": "Shows true player talent instead of just who benefited from wide-open schemes or easy dump-offs.",
-        "example": "A WR averaging 3.4 yards of separation consistently beats coverage even against tough defenses.",
-    },
-    {
-        "term": "Live Stadium Weather, Travel & Altitude",
-        "category": "Weather, Refs & Rosters",
-        "plain": "Pulls real kickoff wind, rain, snow, and freezing temps for outdoor stadiums—plus cross-country jet lag and Denver's mile-high air.",
-        "why": "Heavy wind (10+ mph), rain, snow, and cold lower totals and hurt passing games, while indoor dome teams often dip slightly in freezing outdoor games.",
-        "example": "18 mph wind + 34°F lowers the projected total and trims QB/WR passing projections.",
-    },
-    {
-        "term": "Referee Crew Tendencies",
-        "category": "Weather, Refs & Rosters",
-        "plain": "Tracks the assigned head referee's penalty rate and pass-interference calls.",
-        "why": "Flag-heavy crews keep drives alive and push scoring up; 'let them play' crews keep the clock moving.",
-        "example": "A high-flag crew nudges the projected total up compared to a low-flag crew.",
-    },
-    {
-        "term": "Walk-Forward Backtest (2026 Report Card)",
-        "category": "Lab & Quant Math",
-        "plain": "Grades 4th & Edge on past 2026 games using ONLY information available BEFORE kickoff.",
-        "why": "Zero cheating with hindsight. Proves whether the model is actually beating Vegas spreads and totals.",
-        "example": "Grading Week 10 only uses stats from Weeks 1–9—never Week 10's result.",
+        "plain": "Dials back teams riding lucky fumble bounces or unsustainable interception streaks.",
+        "why": "Loose-ball recoveries average roughly 50/50 over time, so lucky teams tend to cool off.",
+        "example": "A team recovering 85% of fumbles gets slightly regressed toward league average.",
     },
 ]
 
@@ -252,14 +168,13 @@ def _decoder_metrics(model_pct: float, book_odds: int) -> dict:
 
 
 def render_edge_decoder(key_prefix: str = "guide"):
-    """Interactive plain-English calculator showing Win Chance % vs Sportsbook Odds."""
     st.markdown(
         _clean_html(
             """
             <div class="sb-card" style="padding:14px 16px; border:1px solid #1E3A5F; background:linear-gradient(135deg, #0F172A 0%, #111C2D 100%);">
-                <div style="font-weight:800; color:#F8FAFC; font-size:1.02rem;">🧮 Interactive "Is This a Good Deal?" Calculator</div>
-                <div style="font-size:0.83rem; color:#94A3B8; margin-top:3px;">
-                    Move the two sliders to see if a sportsbook price beats <b>4th &amp; Edge's Win Chance</b>.
+                <div style="font-weight:800; color:#F8FAFC; font-size:1.00rem;">Interactive Value Calculator</div>
+                <div style="font-size:0.82rem; color:#94A3B8; margin-top:3px;">
+                    Adjust the sliders below to compare <b>4th &amp; Edge Win Chance</b> against your sportsbook's odds.
                 </div>
             </div>
             """
@@ -275,7 +190,7 @@ def render_edge_decoder(key_prefix: str = "guide"):
     c1, c2 = st.columns(2)
     with c1:
         m_pct = st.slider(
-            "1️⃣ 4th & Edge Win Chance (%)",
+            "4th & Edge Win Chance (%)",
             min_value=20,
             max_value=85,
             value=60,
@@ -285,7 +200,7 @@ def render_edge_decoder(key_prefix: str = "guide"):
         )
     with c2:
         b_odds = st.select_slider(
-            "2️⃣ Sportsbook Odds (FanDuel / DraftKings)",
+            "Your Sportsbook's Odds",
             options=odds_choices,
             value=-115,
             format_func=lambda x: f"+{x}" if x > 0 else str(x),
@@ -301,24 +216,24 @@ def render_edge_decoder(key_prefix: str = "guide"):
             f"""
             <div style="display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; margin:6px 0 10px 0;">
                 <div class="sb-card" style="padding:10px 12px; margin:0; text-align:center;">
-                    <div style="font-size:0.74rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Book Break-Even %</div>
+                    <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Book Break-Even</div>
                     <div class="score-font" style="font-size:1.25rem; font-weight:800; color:#E2E8F0; margin-top:2px;">{res['imp_pct']:.1f}%</div>
-                    <div style="font-size:0.73rem; color:#64748B;">Win rate needed to break even at {res['book_str']}</div>
+                    <div style="font-size:0.72rem; color:#64748B;">Needed to break even at {res['book_str']}</div>
                 </div>
                 <div class="sb-card" style="padding:10px 12px; margin:0; text-align:center;">
-                    <div style="font-size:0.74rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Your Edge vs. Book</div>
+                    <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Your Edge</div>
                     <div class="score-font" style="font-size:1.25rem; font-weight:800; color:{edge_c}; margin-top:2px;">{res['edge_pct']:+.1f}%</div>
-                    <div style="font-size:0.73rem; color:#64748B;">Our {m_pct}% minus Book's {res['imp_pct']:.1f}%</div>
+                    <div style="font-size:0.72rem; color:#64748B;">Model ({m_pct}%) minus Book ({res['imp_pct']:.1f}%)</div>
                 </div>
                 <div class="sb-card" style="padding:10px 12px; margin:0; text-align:center;">
-                    <div style="font-size:0.74rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Expected Profit (+EV)</div>
+                    <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Expected Return (EV)</div>
                     <div class="score-font" style="font-size:1.25rem; font-weight:800; color:{ev_c}; margin-top:2px;">{res['ev_pct']:+.1f}%</div>
-                    <div style="font-size:0.73rem; color:#64748B;">Avg long-term return per $100 bet</div>
+                    <div style="font-size:0.72rem; color:#64748B;">Avg return per $100 risked</div>
                 </div>
                 <div class="sb-card" style="padding:10px 12px; margin:0; text-align:center;">
-                    <div style="font-size:0.74rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">4th &amp; Edge Fair Odds</div>
+                    <div style="font-size:0.72rem; color:#94A3B8; text-transform:uppercase; font-weight:700;">Fair Odds</div>
                     <div class="score-font" style="font-size:1.25rem; font-weight:800; color:#FACC15; margin-top:2px;">{res['fair_str']}</div>
-                    <div style="font-size:0.73rem; color:#64748B;">True fair price for a {m_pct}% chance</div>
+                    <div style="font-size:0.72rem; color:#64748B;">True fair price for {m_pct}%</div>
                 </div>
             </div>
             """
@@ -327,29 +242,19 @@ def render_edge_decoder(key_prefix: str = "guide"):
     )
 
     if res["edge_pct"] >= 5.0:
-        st.success(
-            f"**🔥 Great Deal:** The sportsbook ({res['book_str']}) prices this like a **{res['imp_pct']:.1f}%** chance, "
-            f"but 4th & Edge gives it **{m_pct}%** — a **+{res['edge_pct']:.1f}% edge** (Fair Price: **{res['fair_str']}**)."
-        )
+        st.success(f"**Strong Value:** Book ({res['book_str']}) implies {res['imp_pct']:.1f}%, while 4th & Edge sees {m_pct}% (+{res['edge_pct']:.1f}% edge).")
     elif res["edge_pct"] > 0.5:
-        st.info(
-            f"**✅ Good Value (+{res['edge_pct']:.1f}%):** Our **{m_pct}%** win chance beats the book's **{res['imp_pct']:.1f}%** break-even rate."
-        )
+        st.info(f"**Good Value (+{res['edge_pct']:.1f}%):** Model ({m_pct}%) beats the sportsbook's {res['imp_pct']:.1f}% break-even rate.")
     elif res["edge_pct"] >= -1.0:
-        st.warning(
-            f"**⚖️ Fair Price ({res['edge_pct']:+.1f}%):** 4th & Edge (**{m_pct}%**) and the sportsbook (**{res['imp_pct']:.1f}%**) basically agree."
-        )
+        st.warning(f"**Fair Price ({res['edge_pct']:+.1f}%):** Model ({m_pct}%) and sportsbook ({res['imp_pct']:.1f}%) basically agree.")
     else:
-        st.error(
-            f"**🚫 Pass ({res['edge_pct']:+.1f}%):** You'd need to win **{res['imp_pct']:.1f}%** of the time at **{res['book_str']}**, "
-            f"but we only see a **{m_pct}%** chance. Look for a better price."
-        )
+        st.error(f"**Overpriced ({res['edge_pct']:+.1f}%):** You need {res['imp_pct']:.1f}% to break even at {res['book_str']}, above our {m_pct}% estimate.")
 
 
 # ==============================================================================
-# 3. ULTRA-SIMPLE KICKOFF WELCOME PAGE (10-YEAR-OLD TEST)
+# 3. CLEAN, MINIMAL WELCOME PAGE (ZERO EMOJIS + LAB OPTIMIZER NOTICE)
 # ==============================================================================
-def render_welcome_home(on_enter_app, on_open_guide):
+def render_welcome_home(on_enter_app, on_open_guide, on_open_lab=None):
     st.markdown(
         _clean_html(
             """
@@ -357,29 +262,33 @@ def render_welcome_home(on_enter_app, on_open_guide):
                 background:
                     repeating-linear-gradient(
                         90deg,
-                        rgba(16, 85, 48, 0.45) 0px,
-                        rgba(16, 85, 48, 0.45) 38px,
-                        rgba(10, 62, 35, 0.45) 38px,
-                        rgba(10, 62, 35, 0.45) 76px
+                        rgba(16, 85, 48, 0.42) 0px,
+                        rgba(16, 85, 48, 0.42) 36px,
+                        rgba(10, 62, 35, 0.42) 36px,
+                        rgba(10, 62, 35, 0.42) 72px
                     ),
-                    linear-gradient(135deg, #06301E 0%, #0B192C 65%, #0F172A 100%);
+                    linear-gradient(135deg, #062E1D 0%, #0B192C 62%, #0F172A 100%);
                 border: 1px solid rgba(0, 230, 118, 0.45);
                 border-top: 4px solid #00E676;
-                border-bottom: 4px solid #FACC15;
                 border-radius: 18px;
-                padding: 24px 18px;
+                padding: 26px 18px 22px 18px;
                 margin-bottom: 14px;
                 text-align: center;
                 box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
             ">
-                <div style="display:inline-block; background:rgba(0,230,118,0.16); color:#00E676; border:1px solid rgba(0,230,118,0.45); border-radius:999px; padding:4px 13px; font-size:0.74rem; font-weight:900; letter-spacing:0.08em; text-transform:uppercase;">
-                    🏈 2026 NFL Smart Picks &amp; Game Simulator
+                <div style="display:inline-flex; align-items:center; justify-content:center; width:54px; height:54px; border-radius:14px; background:rgba(0,230,118,0.14); border:2px solid #00E676; margin-bottom:10px;">
+                    <svg viewBox="0 0 24 24" width="30" height="30" fill="#00E676">
+                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm5.61 13.78c-1.15 1.15-2.96 1.72-4.88 1.72-1.26 0-2.55-.25-3.66-.76l-.86.86-1.41-1.41.86-.86c-.51-1.11-.76-2.4-.76-3.66 0-1.92.57-3.73 1.72-4.88C9.77 5.64 11.58 5.07 13.5 5.07c1.26 0 2.55.25 3.66.76l.86-.86 1.41 1.41-.86.86c.51 1.11.76 2.4.76 3.66 0 1.92-.57 3.73-1.72 4.88zM13.5 7.07c-1.25 0-2.47.37-3.32 1.22-.85.85-1.22 2.07-1.22 3.32 0 .79.16 1.6.48 2.29l5.35-5.35c-.69-.32-1.5-.48-2.29-.48zm1.82 6.82l-5.35 5.35c.69.32 1.5.48 2.29.48 1.25 0 2.47-.37 3.32-1.22.85-.85 1.22-2.07 1.22-3.32 0-.79-.16-1.6-.48-2.29z"/>
+                    </svg>
                 </div>
-                <h1 class="score-font" style="margin:10px 0 6px 0; font-size:2.35rem; font-weight:900; color:#FFFFFF; letter-spacing:0.04em; line-height:1.05;">
+                <div class="score-font" style="font-size:2.45rem; font-weight:900; color:#FFFFFF; letter-spacing:0.06em; line-height:1.0;">
                     4TH &amp; EDGE
-                </h1>
-                <p style="margin:0 auto; max-width:520px; font-size:0.93rem; color:#E2E8F0; line-height:1.45;">
-                    We simulate every NFL game <b>1,000 times</b> using real team stats, injuries, and live stadium weather—so you can see who has the real edge before kickoff.
+                </div>
+                <div style="font-size:0.78rem; font-weight:800; letter-spacing:0.12em; color:#00E676; text-transform:uppercase; margin-top:4px;">
+                    2026 NFL Analytics &amp; Game Simulator
+                </div>
+                <p style="margin:10px auto 0 auto; max-width:440px; font-size:0.90rem; color:#CBD5E1; line-height:1.45;">
+                    Pick smarter NFL winners, simulate every matchup 1,000 times, and compare fair odds against your sportsbook.
                 </p>
             </div>
             """
@@ -387,11 +296,11 @@ def render_welcome_home(on_enter_app, on_open_guide):
         unsafe_allow_html=True,
     )
 
-    # Big Primary CTA right at the top
-    c_go, c_book = st.columns([1.4, 1.0])
+    c_go, c_book = st.columns([1.45, 1.0])
     with c_go:
         st.button(
-            "🏈 Kickoff — Jump Into Week's Games",
+            "Enter 4th & Edge",
+            icon=":material/sports_football:",
             key="wel_skip_games",
             type="primary",
             use_container_width=True,
@@ -399,40 +308,35 @@ def render_welcome_home(on_enter_app, on_open_guide):
         )
     with c_book:
         st.button(
-            "📖 Open Full Playbook",
+            "Open Playbook",
+            icon=":material/menu_book:",
             key="wel_open_guide",
             type="secondary",
             use_container_width=True,
             on_click=on_open_guide,
         )
 
-    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
-    # 3 Dead-Simple Visual Steps
+    # Compact 3-Step Visual Strip (Minimal text, easy to scan in 5 seconds)
     st.markdown(
         _clean_html(
             """
-            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; margin-bottom:12px;">
-                <div class="sb-card" style="padding:14px 13px; margin:0; border-top:3px solid #00E676;">
-                    <div style="font-size:1.35rem;">🏈</div>
-                    <div style="font-weight:900; color:#F8FAFC; font-size:0.94rem; margin-top:4px;">1. Check the Matchup</div>
-                    <div style="color:#CBD5E1; font-size:0.80rem; margin-top:4px; line-height:1.4;">
-                        See our projected score, live stadium weather, and green badges wherever we think Vegas is off.
-                    </div>
+            <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; margin-bottom:12px;">
+                <div class="sb-card" style="padding:12px; margin:0; border-top:3px solid #00E676; text-align:center;">
+                    <div style="font-size:0.70rem; font-weight:900; color:#00E676; letter-spacing:0.08em;">STEP 1</div>
+                    <div style="font-weight:800; color:#F8FAFC; font-size:0.92rem; margin-top:3px;">Check Games</div>
+                    <div style="color:#94A3B8; font-size:0.76rem; margin-top:3px;">Scores, weather &amp; win odds</div>
                 </div>
-                <div class="sb-card" style="padding:14px 13px; margin:0; border-top:3px solid #38BDF8;">
-                    <div style="font-size:1.35rem;">🎮</div>
-                    <div style="font-weight:900; color:#F8FAFC; font-size:0.94rem; margin-top:4px;">2. Watch the Sim</div>
-                    <div style="color:#CBD5E1; font-size:0.80rem; margin-top:4px; line-height:1.4;">
-                        Tap <b>Sim</b> to play the matchup 1,000 times, watch the animated field, and see player hit rates.
-                    </div>
+                <div class="sb-card" style="padding:12px; margin:0; border-top:3px solid #38BDF8; text-align:center;">
+                    <div style="font-size:0.70rem; font-weight:900; color:#38BDF8; letter-spacing:0.08em;">STEP 2</div>
+                    <div style="font-weight:800; color:#F8FAFC; font-size:0.92rem; margin-top:3px;">Watch the Sim</div>
+                    <div style="color:#94A3B8; font-size:0.76rem; margin-top:3px;">1,000 simulated games &amp; props</div>
                 </div>
-                <div class="sb-card" style="padding:14px 13px; margin:0; border-top:3px solid #FACC15;">
-                    <div style="font-size:1.35rem;">🎫</div>
-                    <div style="font-weight:900; color:#F8FAFC; font-size:0.94rem; margin-top:4px;">3. Build Your Ticket</div>
-                    <div style="color:#CBD5E1; font-size:0.80rem; margin-top:4px; line-height:1.4;">
-                        Tap any pick or auto-parlay to check if FanDuel or DraftKings is paying you a fair price.
-                    </div>
+                <div class="sb-card" style="padding:12px; margin:0; border-top:3px solid #FACC15; text-align:center;">
+                    <div style="font-size:0.70rem; font-weight:900; color:#FACC15; letter-spacing:0.08em;">STEP 3</div>
+                    <div style="font-weight:800; color:#F8FAFC; font-size:0.92rem; margin-top:3px;">Build Tickets</div>
+                    <div style="color:#94A3B8; font-size:0.76rem; margin-top:3px;">Check fair odds vs. your book</div>
                 </div>
             </div>
             """
@@ -440,22 +344,21 @@ def render_welcome_home(on_enter_app, on_open_guide):
         unsafe_allow_html=True,
     )
 
-    # 10-Second Button Decoder (The only thing a beginner needs to know)
+    # Prominent, Optional Lab Optimizer Recommendation Card
     st.markdown(
         _clean_html(
             """
-            <div class="sb-card" style="padding:15px 16px; border:1px solid #24384E; border-left:4px solid #FACC15;">
-                <div style="font-weight:900; color:#F8FAFC; font-size:0.96rem;">👀 How to Read Any Pick Button (Takes 10 Seconds)</div>
-                <div style="margin:10px 0; display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-                    <span style="background:#064E3B; color:#34D399; border:1px solid #00E676; padding:6px 12px; border-radius:9px; font-weight:900; font-size:0.86rem;">
-                        Over 64.5 Rec Yds &nbsp;-115 &nbsp;(62%)
+            <div class="sb-card" style="padding:14px 15px; border:1px solid rgba(56,189,248,0.45); border-left:4px solid #38BDF8; background:linear-gradient(135deg, rgba(14,32,54,0.85) 0%, rgba(15,23,42,0.95) 100%);">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <div style="font-weight:900; color:#F8FAFC; font-size:0.94rem;">
+                        Recommended First Step: Tune the Engine in the Lab
+                    </div>
+                    <span style="background:rgba(56,189,248,0.16); color:#38BDF8; border:1px solid rgba(56,189,248,0.45); border-radius:999px; padding:2px 9px; font-size:0.68rem; font-weight:800; letter-spacing:0.04em;">
+                        OPTIONAL
                     </span>
-                    <span style="color:#94A3B8; font-size:0.80rem;">← Tap any button like this to add it to your Bet Slip</span>
                 </div>
-                <div style="color:#CBD5E1; font-size:0.83rem; line-height:1.55;">
-                    • <b>64.5 Rec Yds</b> = The number the player needs to beat.<br/>
-                    • <b>(62%)</b> = How often 4th &amp; Edge expects it to hit (62 times out of 100 — strong odds, never a 100% guarantee).<br/>
-                    • <b>Green Bars on Props</b> = Recent games where that player beat the yellow dotted line.
+                <div style="color:#CBD5E1; font-size:0.81rem; margin-top:5px; line-height:1.45;">
+                    4th &amp; Edge starts on general baseline weights. Open the <b>Lab</b> tab and run the <b>Auto Log-Loss Optimizer</b> to test the engine against this season's real games and apply the sharpest probabilities across Games, Props, and Sim.
                 </div>
             </div>
             """
@@ -463,66 +366,63 @@ def render_welcome_home(on_enter_app, on_open_guide):
         unsafe_allow_html=True,
     )
 
-    st.caption("Want the deep math, Quant Engine breakdown, or full A–Z dictionary? Tap **📖 Playbook** anytime from the top bar.")
+    if on_open_lab is not None:
+        st.button(
+            "Go to Lab & Auto-Optimize Now",
+            icon=":material/science:",
+            key="wel_open_lab_btn",
+            type="secondary",
+            use_container_width=True,
+            on_click=on_open_lab,
+        )
 
 
 # ==============================================================================
-# 4. FULL PLAYBOOK PAGE (PLAIN-ENGLISH GUIDE + UNDER THE HOOD + DICTIONARY)
+# 4. FULL PLAYBOOK PAGE (EMOJI-FREE, 4 TABS)
 # ==============================================================================
 def render_field_guide(on_back_to_games, on_start_tour):
-    st.markdown("### 📖 4th & Edge Playbook")
-    st.caption("Everything in the app explained in plain English—from basic buttons all the way down to the Quant Engine inside the Lab.")
+    st.markdown("### 4th & Edge Playbook")
+    st.caption("Plain-English explanations for every feature, badge, and Lab setting.")
 
     top1, top2 = st.columns(2)
     with top1:
-        st.button("◀ Back to Live Games", key="guide_back_btn", type="primary", use_container_width=True, on_click=on_back_to_games)
+        st.button("Back to Games", icon=":material/arrow_back:", key="guide_back_btn", type="primary", use_container_width=True, on_click=on_back_to_games)
     with top2:
-        st.button("🏠 Back to Kickoff Screen", key="guide_tour_btn", type="secondary", use_container_width=True, on_click=on_start_tour)
+        st.button("Welcome Screen", icon=":material/home:", key="guide_tour_btn", type="secondary", use_container_width=True, on_click=on_start_tour)
 
-    t_start, t_calc, t_quant, t_dict = st.tabs(
-        ["🏈 Start Here", "🧮 Odds Calculator", "🧠 Inside the Lab", "🔍 A–Z Dictionary"]
-    )
+    t_start, t_calc, t_quant, t_dict = st.tabs([
+        ":material/sports_football: Quick Start",
+        ":material/calculate: Odds Calculator",
+        ":material/science: Inside the Lab",
+        ":material/search: Dictionary",
+    ])
 
-    # ---- TAB 1: PLAIN-ENGLISH START HERE GUIDE ----
     with t_start:
         st.markdown(
             _clean_html(
                 """
-                <div class="sb-card" style="padding:14px 16px; border-left:4px solid #00E676;">
-                    <div style="font-weight:900; color:#00E676; font-size:0.98rem;">🏈 Games Tab — Who Wins &amp; By How Much</div>
-                    <div style="color:#CBD5E1; font-size:0.84rem; margin-top:5px; line-height:1.5;">
-                        Every game card compares <b>4th &amp; Edge's Win Chance</b> (green bar) against <b>Vegas's Implied Chance</b> (blue bar).
-                        When you see a green <b>STRONG EDGE</b> badge, our math thinks Vegas is off by 3+ points. Tap <b>📊 Game Center</b> to see the exact reasons (weather, pass rush, rest, refs).
+                <div class="sb-card" style="padding:13px 15px; border-left:4px solid #00E676;">
+                    <div style="font-weight:900; color:#00E676; font-size:0.95rem;">Games — Chronological Slate &amp; Edges</div>
+                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
+                        Games appear in the order they kick off. Compare 4th &amp; Edge's green Win Chance bar against Vegas's blue bar, expand any game for lines and matchup factors, or tap <b>Game Center</b> and <b>Watch Game Sim</b> directly.
                     </div>
                 </div>
-                <div class="sb-card" style="padding:14px 16px; border-left:4px solid #38BDF8;">
-                    <div style="font-weight:900; color:#38BDF8; font-size:0.98rem;">🎮 Game Sim Tab — How Accurate Is It?</div>
-                    <div style="color:#CBD5E1; font-size:0.84rem; margin-top:5px; line-height:1.5;">
-                        No simulator is a crystal ball for exact scores—nobody can predict a freak fumble or tipped interception.
-                        Where the Sim shines is <b>probabilities</b>: it plays the matchup out <b>1,000 times</b> using real team pass/rush strengths and play-calling habits, then shows you how often each team wins, covers, or a player hits their props.
-                        The animated field you watch is simply the single most realistic "average" game out of those 1,000 runs.
+                <div class="sb-card" style="padding:13px 15px; border-left:4px solid #38BDF8;">
+                    <div style="font-weight:900; color:#38BDF8; font-size:0.95rem;">Game Sim — How Accurate Is It?</div>
+                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
+                        No sim predicts fluke bounces or exact final scores. Its real power is playing the matchup <b>1,000 times</b> using real pass/rush edges and coaching tendencies to show true win, spread, and player-prop hit rates.
                     </div>
                 </div>
-                <div class="sb-card" style="padding:14px 16px; border-left:4px solid #FACC15;">
-                    <div style="font-weight:900; color:#FACC15; font-size:0.98rem;">🎯 Props Tab — Last-5 Bars &amp; Live Line Sliders</div>
-                    <div style="color:#CBD5E1; font-size:0.84rem; margin-top:5px; line-height:1.5;">
-                        Green bars = games where the player beat the yellow dotted line. Red bars = games where they fell short.
-                        If FanDuel or DraftKings has a slightly different number than our default, drag the <b>🎚️ Match FanDuel/DK Line</b> slider—the dotted line, bar colors, and Win % update on the spot.
+                <div class="sb-card" style="padding:13px 15px; border-left:4px solid #FACC15;">
+                    <div style="font-weight:900; color:#FACC15; font-size:0.95rem;">Props &amp; Parlays — Match Any Sportsbook</div>
+                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
+                        Green bars cleared the yellow line in the last 5 games. Slide or type your sportsbook's exact number to recalculate odds live, and hide or swap out any parlay pick you don't like.
                     </div>
                 </div>
-                <div class="sb-card" style="padding:14px 16px; border-left:4px solid #C084FC;">
-                    <div style="font-weight:900; color:#C084FC; font-size:0.98rem;">⚡ Parlays Tab — What Do the 3 Tiers &amp; Tabs Mean?</div>
-                    <div style="color:#CBD5E1; font-size:0.84rem; margin-top:5px; line-height:1.5;">
-                        • <b>🛡️ Safe Picks (+100 to +300):</b> Built to cash steadily. Choose <i>Most Likely to Hit</i> (highest win %), <i>Best Deal vs. Vegas</i> (best value), or <i>Players Only</i>.<br/>
-                        • <b>⚖️ Balanced (+301 to +1,000):</b> Medium risk for 4x–10x payouts. Choose <i>Best All-Around</i>, <i>Weather &amp; Matchups</i>, or <i>Big Play &amp; TDs</i>.<br/>
-                        • <b>🚀 Big Payout Longshot (+1,000+):</b> Stacks our best value picks into one high-upside jackpot ticket.<br/>
-                        • Don't like one pick in a parlay? Expand <b>🎚️ Adjust Lines or Swap Out a Pick</b> and tap <b>✕ Swap</b> to auto-replace it.
-                    </div>
-                </div>
-                <div class="sb-card" style="padding:14px 16px; border-left:4px solid #94A3B8;">
-                    <div style="font-weight:900; color:#F8FAFC; font-size:0.98rem;">🎫 Bet Slip — Checking FanDuel vs. DraftKings</div>
-                    <div style="color:#CBD5E1; font-size:0.84rem; margin-top:5px; line-height:1.5;">
-                        Type in the odds FanDuel and DraftKings are offering on your ticket. We tell you which book gives the better payout, warn you if two picks in the same game fight each other, and suggest a safe dollar bet size for your budget.
+                <div class="sb-card" style="padding:13px 15px; border-left:4px solid #C084FC;">
+                    <div style="font-weight:900; color:#C084FC; font-size:0.95rem;">Bet Slip — Check Payout Value</div>
+                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
+                        Enter the odds your sportsbook offers to see if the payout beats fair value, check same-game correlations, and get a safe Quarter-Kelly bet size.
                     </div>
                 </div>
                 """
@@ -530,46 +430,32 @@ def render_field_guide(on_back_to_games, on_start_tour):
             unsafe_allow_html=True,
         )
 
-    # ---- TAB 2: INTERACTIVE ODDS CALCULATOR ----
     with t_calc:
         render_edge_decoder("guide")
 
-    # ---- TAB 3: INSIDE THE LAB (QUANT ENGINE IN PLAIN ENGLISH) ----
     with t_quant:
         st.markdown(
             _clean_html(
                 """
                 <div class="chalkboard-box">
-                    <b>Why does the Lab have "Quant" tools?</b> Just like Wall Street analysts use probability math to spot mispriced stocks, 4th &amp; Edge uses pro-level probability math to spot mispriced NFL lines. You never have to touch the Lab dials—they already run automatically behind the scenes—but here is what each piece does in plain English:
+                    <b>Why tune the Lab?</b> Just like Wall Street analysts calibrate probability models against real market history, running the <b>Log-Loss Optimizer</b> in the Lab tests 4th &amp; Edge across past weeks (without peeking ahead) to lock in the sharpest settings for the current season.
                 </div>
                 <div class="sb-card" style="padding:13px 15px;">
-                    <div style="font-weight:900; color:#00E676; font-size:0.94rem;">1. Grading Teams on Who They Played (Ridge Split EPA + Time-Decay)</div>
-                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
-                        Raw stats lie when a team beats up on weak opponents. Our engine grades all 32 teams at once—separating passing from rushing on both offense and defense—so every rating automatically adjusts for schedule strength. Recent weeks count more than early-season games, and cross-country travel plus Denver's altitude are baked in.
+                    <div style="font-weight:900; color:#00E676; font-size:0.93rem;">1. Ridge Split Pass &amp; Rush EPA</div>
+                    <div style="color:#CBD5E1; font-size:0.82rem; margin-top:4px; line-height:1.48;">
+                        Grades all 32 offenses and defenses simultaneously for passing and rushing, automatically adjusting for schedule strength, recent weeks, travel, and Denver's altitude.
                     </div>
                 </div>
                 <div class="sb-card" style="padding:13px 15px;">
-                    <div style="font-weight:900; color:#38BDF8; font-size:0.94rem;">2. "Football-Shaped" Math (Key Numbers &amp; Skewed Prop Curves)</div>
-                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
-                        NFL games land on <b>3, 7, 10, and 14</b> way more often than 2, 5, or 8. Instead of generic bell curves, spreads are priced around those exact NFL key numbers. Player props use specialized curves (Gamma for yards, Negative Binomial for catches/TDs) built for boom-or-bust box scores.
+                    <div style="font-weight:900; color:#38BDF8; font-size:0.93rem;">2. NFL Key Numbers &amp; Skewed Prop Curves</div>
+                    <div style="color:#CBD5E1; font-size:0.82rem; margin-top:4px; line-height:1.48;">
+                        Prices spreads around real NFL scoring clusters (3, 7, 10, 14) and uses Gamma / Negative Binomial curves built for boom-or-bust player stats.
                     </div>
                 </div>
                 <div class="sb-card" style="padding:13px 15px;">
-                    <div style="font-weight:900; color:#FACC15; font-size:0.94rem;">3. Real Football Context (PROE, Game Script, Deep/Short &amp; Injuries)</div>
-                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
-                        Adjusts every player for how pass-happy their coach is (PROE), whether their team is projected to trail and throw more, whether their deep or short routes match the opposing defense's weakness, and automatically hands an injured teammate's missing targets to healthy WRs and TEs.
-                    </div>
-                </div>
-                <div class="sb-card" style="padding:13px 15px;">
-                    <div style="font-weight:900; color:#C084FC; font-size:0.94rem;">4. Linked Same-Game Parlay Pricing (Gaussian Copula)</div>
-                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
-                        Basic calculators pretend a QB's passing yards and his WR1's receiving yards are unrelated coin flips. Inside the Lab's Copula tab, your Bet Slip legs are linked mathematically so you see the true correlated probability of your Same-Game Parlay.
-                    </div>
-                </div>
-                <div class="sb-card" style="padding:13px 15px;">
-                    <div style="font-weight:900; color:#F8FAFC; font-size:0.94rem;">5. Respecting Vegas &amp; Grading Its Own Homework (Log-Loss Optimizer)</div>
-                    <div style="color:#CBD5E1; font-size:0.83rem; margin-top:4px; line-height:1.48;">
-                        Sportsbooks absorb millions of dollars of sharp information, so <b>Market Shrinkage</b> blends our math with Vegas lines to filter out noise. The <b>Log-Loss Optimizer</b> acts like an automated pit crew—testing settings across past weeks without peeking ahead to find the sharpest possible probabilities (lower Log-Loss and Brier Score = closer to reality).
+                    <div style="font-weight:900; color:#FACC15; font-size:0.93rem;">3. Gaussian Copula SGP Pricing</div>
+                    <div style="color:#CBD5E1; font-size:0.82rem; margin-top:4px; line-height:1.48;">
+                        Links correlated picks in the same game (like a QB and his top receiver) instead of treating them like unrelated coin flips.
                     </div>
                 </div>
                 """
@@ -577,24 +463,16 @@ def render_field_guide(on_back_to_games, on_start_tour):
             unsafe_allow_html=True,
         )
 
-    # ---- TAB 4: SEARCHABLE A-Z DICTIONARY ----
     with t_dict:
-        st.markdown("#### 🔍 Searchable A–Z Dictionary")
+        st.markdown("#### Searchable Dictionary")
         query = st.text_input(
-            "Search any term, stat, or Lab knob",
-            placeholder="Type EPA, Edge, Sim, Copula, Log-Loss, PROE, Kelly, Weather...",
+            "Search any term or stat",
+            placeholder="Type EPA, Edge, Sim, ST, Pace, Copula, Log-Loss, PROE...",
             key="glossary_search_q",
             label_visibility="collapsed",
         ).strip().lower()
 
-        categories = [
-            "All",
-            "Betting & Odds",
-            "Sim & Parlays",
-            "Lab & Quant Math",
-            "Team & Player Stats",
-            "Weather, Refs & Rosters",
-        ]
+        categories = ["All", "Betting & Odds", "Sim & Parlays", "Lab & Quant Math", "Team & Player Stats"]
         sel_cat = st.pills(
             "Category",
             options=categories,
@@ -615,9 +493,8 @@ def render_field_guide(on_back_to_games, on_start_tour):
             filtered.append(item)
 
         st.caption(f"Showing **{len(filtered)}** of {len(GLOSSARY_ENTRIES)} terms")
-
         if not filtered:
-            st.info("No matching terms found. Try a shorter word like `EPA`, `Sim`, `Edge`, or `Odds`.")
+            st.info("No matching terms found. Try a shorter keyword like EPA, Sim, Edge, or ST.")
         else:
             for item in filtered:
                 st.markdown(
@@ -625,18 +502,18 @@ def render_field_guide(on_back_to_games, on_start_tour):
                         f"""
                         <div class="sb-card" style="padding:12px 14px; margin-bottom:8px;">
                             <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                                <div style="font-weight:800; color:#F8FAFC; font-size:0.96rem;">{html.escape(item['term'])}</div>
-                                <span style="background:rgba(56,189,248,0.14); color:#38BDF8; border:1px solid rgba(56,189,248,0.3); border-radius:999px; padding:2px 8px; font-size:0.70rem; font-weight:700;">
+                                <div style="font-weight:800; color:#F8FAFC; font-size:0.95rem;">{html.escape(item['term'])}</div>
+                                <span style="background:rgba(56,189,248,0.14); color:#38BDF8; border:1px solid rgba(56,189,248,0.3); border-radius:999px; padding:2px 8px; font-size:0.69rem; font-weight:700;">
                                     {html.escape(item['category'])}
                                 </span>
                             </div>
-                            <div style="color:#E2E8F0; font-size:0.86rem; margin-top:6px; line-height:1.45;">
-                                <b>In Plain English:</b> {html.escape(item['plain'])}
+                            <div style="color:#E2E8F0; font-size:0.85rem; margin-top:5px; line-height:1.45;">
+                                <b>Plain English:</b> {html.escape(item['plain'])}
                             </div>
-                            <div style="color:#94A3B8; font-size:0.82rem; margin-top:4px; line-height:1.45;">
+                            <div style="color:#94A3B8; font-size:0.81rem; margin-top:4px; line-height:1.45;">
                                 <b>Why it matters:</b> {html.escape(item['why'])}
                             </div>
-                            <div style="background:#0B1220; border-radius:8px; padding:7px 10px; margin-top:7px; font-size:0.79rem; color:#34D399;">
+                            <div style="background:#0B1220; border-radius:8px; padding:7px 10px; margin-top:7px; font-size:0.78rem; color:#34D399;">
                                 <b>Example:</b> {html.escape(item['example'])}
                             </div>
                         </div>
@@ -647,17 +524,45 @@ def render_field_guide(on_back_to_games, on_start_tour):
 
 
 # ==============================================================================
-# 5. ONE-LINE PLAIN-ENGLISH VIEW TIPS (SHOWN AT TOP OF EACH MAIN TAB)
+# 5. COMPACT CLICKABLE "TIPS" POPOVER BUTTON (REPLACES PERMANENT TEXT)
 # ==============================================================================
 def render_view_tip(view_name: str):
-    tips = {
-        "🏈 Games": "💡 **Quick Tip:** Numbers in parentheses like `(62%)` = our estimated win chance. Tap **📊 Game Center** for the breakdown or **🎮 Watch Game Sim** to see it play out.",
-        "🎮 Sim": "💡 **Quick Tip:** Plays the matchup **1,000 times** using real pass/rush edges & coaching tendencies, then animates the most realistic average game.",
-        "🎯 Props": "💡 **Quick Tip:** Green bars beat the yellow dotted line in the last 5 games. Slide **🎚️ Match FanDuel/DK Line** to match your sportsbook live.",
-        "⚡ Parlays": "💡 **Quick Tip:** Pick your risk level (Safe, Balanced, or Longshot). Expand **🎚️ Adjust Lines or Swap Out a Pick** under any ticket to customize it.",
-        "🎫 Bet Slip": "💡 **Quick Tip:** Enter FanDuel & DraftKings odds below to see which book pays better and how much of your budget is safe to risk.",
-        "🧪 Lab": "💡 **Quick Tip:** Top section = simple 2026 accuracy report card. Heavy math controls are tucked safely inside the **Advanced** drawers below.",
+    tips_map = {
+        "🏈 Games": [
+            "**Chronological Order:** Games are listed in kickoff order so the next game up is always on top.",
+            "**Expand for Lines & Factors:** Tap the dropdown on any matchup to view betting lines and tap any factor tag (Trenches, ST, Pace) to see what it means.",
+            "**Whole vs. Decimal Scores:** Use the score toggle above the slate to switch between exact decimals and rounded football scores.",
+            "**Button Percentages:** Numbers like (62%) show 4th & Edge's estimated win chance out of 100 runs.",
+        ],
+        "🎮 Sim": [
+            "**Pre-Game Lobby:** Select any matchup first, then tap Kickoff to run all 1,000 simulated games.",
+            "**Skip Controls:** Use Event buttons to jump straight between TDs, Field Goals, and Turnovers, or 1 Play to step snap-by-snap.",
+            "**Check Every Prop:** Scroll below the field to rank every player by 1,000-sim hit rate and type in your sportsbook's exact line.",
+        ],
+        "🎯 Props": [
+            "**Last-5 Bars:** Green bars beat the yellow dotted line; red bars fell short.",
+            "**Match Your Book:** Drag the line slider on any card to match your sportsbook — probabilities and bar colors update immediately.",
+            "**Hide Injured Players:** Tap Hide on any player to remove them and automatically redistribute their targets.",
+        ],
+        "⚡ Parlays": [
+            "**Pick Your Risk Tier:** Safe (+100 to +300), Balanced (+301 to +1,000), or Big Payout (+1,000+).",
+            "**Swap Any Pick:** Expand Adjust Lines or Swap Out a Pick under any ticket to replace a leg you don't like.",
+            "**Same-Game Rules:** Keep Safe Mode toggled on to avoid stat combos sportsbooks won't let you combine.",
+        ],
+        "🎫 Bet Slip": [
+            "**Compare Payouts:** Type in your sportsbook's odds to check whether they are paying above or below fair value.",
+            "**Correlation Check:** Watch for positive stacks (picks that help each other) and warnings (picks that fight each other).",
+            "**Bet Sizing:** Use the Smart Bet Size calculator to keep single-game risk disciplined.",
+        ],
+        "🧪 Lab": [
+            "**Auto-Optimize:** Open the Quant Engine drawer and run Auto-Optimize Weights to tune the model to this season's real games.",
+            "**No Peeking Ahead:** The 2026 Report Card grades every week strictly using data available before kickoff.",
+            "**Safe Sandbox:** Any custom slider changes can be reset to standard defaults with one tap.",
+        ],
     }
-    msg = tips.get(view_name)
-    if msg:
-        st.caption(msg)
+    items = tips_map.get(view_name)
+    if not items:
+        return
+    with st.popover("Tips", icon=":material/lightbulb:"):
+        for tip in items:
+            st.markdown(f"- {tip}")
